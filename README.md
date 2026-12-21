@@ -16,6 +16,8 @@ A solar investment calculator for the Indian residential market.
 
 </div>
 
+Product spec: [docs/PRD.md](docs/PRD.md) — problem, users, user stories, edge cases and success metrics.
+
 ## The Problem
 
 Solar installers in India will tell you its a long term investment and you will see returns in X years. That X is usually a guess. Heres why:
