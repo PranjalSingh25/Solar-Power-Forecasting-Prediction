@@ -41,7 +41,7 @@ GPS coordinates + monthly bill + budget
                     |
      [ pvlib physics simulation ]
                     |
-   "Break even: 2 years 5 months. 10-yr profit: Rs 7,06,011"
+   "Break even: 2 years 5 months. 10-yr profit: Rs 6,83,732"
 ```
 
 1. Fetch 5+ years of hourly satellite weather data from NASA POWER for your GPS location.
@@ -67,7 +67,7 @@ STAGE 3: 10-Year Forecast
   Output: 120 months of projected generation (kWh)
 
 STAGE 4: Financial Model & ROI
-  13-city DISCOM tariffs, 6%/yr escalation
+  12-city DISCOM tariffs, 6%/yr escalation
   PM Surya Ghar subsidy, net metering, O&M
   Month-by-month crossover scan
   -> Payback period, 10-yr profit, IRR, CO2 offset
@@ -96,6 +96,7 @@ All results from running the pipeline on New Delhi (28.61N, 77.20E).
 | PM Surya Ghar subsidy | Rs 1,05,000 |
 | Net investment after subsidy | Rs 1,65,000 |
 | Base DISCOM tariff (Delhi) | Rs 8.50/kWh |
+| Household electricity use | 450 kWh/month |
 | Tariff escalation | 6%/year |
 | Payback period | 2 years 5 months |
 | 10-year net profit | Rs 6,83,732 |
