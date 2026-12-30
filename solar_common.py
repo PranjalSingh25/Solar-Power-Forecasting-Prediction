@@ -5,8 +5,11 @@ Single source of truth for:
 - PM Surya Ghar subsidy slabs
 - state-specific slabbed energy charges (with usage-tier tables where the
   tariff schedule changes with total consumption, e.g. Telangana / Tamil Nadu)
+- per-site export credit rates (Rs/kWh) with low/base/high bands and sensitivity
+- state top-up subsidies (configurable, zero unless verified)
 - robust monthly IRR (bisection with bracketing; never overflows)
-- hourly self-consumption split from a generation profile and a load shape
+- hourly self-consumption split from a generation profile, monthly usage profile
+  and named/custom 24-hour load shapes
 - the monthly cash-flow projection shared by the CLI and the Flask API
 """
 from __future__ import annotations
@@ -240,13 +243,18 @@ def _normalise_load_shape(load_shape) -> np.ndarray:
 def self_consumption_split(hourly_kwh_per_kwp: pd.Series,
                            system_kwp: float,
                            monthly_usage_kwh: float,
-                           load_shape) -> pd.DataFrame:
+                           load_shape,
+                           monthly_usage_profile_kwh=None,
+                           generation_factor: float = 1.0) -> pd.DataFrame:
     """Split hourly generation into self-consumed vs exported, per calendar month.
 
     ``hourly_kwh_per_kwp`` is a representative year of hourly generation per
-    kWp (kWh). Household load is ``monthly_usage_kwh`` spread over the days of
-    each month using the normalised 24-hour ``load_shape``. Returns one row
-    per calendar month with generation, self-consumption, export and the
+    kWp (kWh). Household load is spread over the days of each month using the
+    normalised 24-hour ``load_shape``. By default every month uses
+    ``monthly_usage_kwh``; pass a 12-value ``monthly_usage_profile_kwh`` to
+    vary usage month by month. ``generation_factor`` scales the hourly
+    generation (used by the generation-yield sensitivity case). Returns one
+    row per calendar month with generation, self-consumption, export and the
     self-consumption ratio (0-1).
     """
     shape = _normalise_load_shape(load_shape)
@@ -254,12 +262,18 @@ def self_consumption_split(hourly_kwh_per_kwp: pd.Series,
     if not isinstance(s.index, pd.DatetimeIndex):
         raise ValueError("hourly generation profile must have a DatetimeIndex")
 
+    if monthly_usage_profile_kwh is None:
+        profile = _validate_usage_profile(_UNSET, monthly_usage_kwh)
+    else:
+        profile = _validate_usage_profile(monthly_usage_profile_kwh, monthly_usage_kwh)
+
     idx = s.index
-    gen = s.to_numpy(dtype=float) * float(system_kwp)
+    gen = s.to_numpy(dtype=float) * float(system_kwp) * float(generation_factor)
     gen = np.clip(gen, 0.0, None)
-    if monthly_usage_kwh and monthly_usage_kwh > 0:
+    month_usage = np.asarray(profile, dtype=float)[idx.month.to_numpy(dtype=int) - 1]
+    if np.any(month_usage > 0):
         days = idx.days_in_month.to_numpy(dtype=float)
-        load = (float(monthly_usage_kwh) / days) * shape[idx.hour.to_numpy()]
+        load = (month_usage / days) * shape[idx.hour.to_numpy(dtype=int)]
     else:
         load = np.zeros_like(gen)
 
@@ -326,6 +340,116 @@ def _require_finite_number(name: str, value, *, minimum: float | None = None,
     return value
 
 
+def _validate_usage_profile(monthly_usage_profile_kwh, default_value: float) -> list[float]:
+    """Return 12 monthly usage values (kWh/month)."""
+    if monthly_usage_profile_kwh is _UNSET or monthly_usage_profile_kwh is None:
+        base = _require_finite_number("monthly_usage_kwh", default_value, minimum=0, maximum=1e6)
+        return [base] * MONTHS_PER_YEAR
+    if isinstance(monthly_usage_profile_kwh, (str, bytes)) or not hasattr(monthly_usage_profile_kwh, "__len__"):
+        raise ValueError("monthly_usage_profile_kwh must be a list of 12 non-negative numbers")
+    values = list(monthly_usage_profile_kwh)
+    if len(values) != MONTHS_PER_YEAR:
+        raise ValueError("monthly_usage_profile_kwh must contain exactly 12 values (Jan..Dec)")
+    out = []
+    for idx, value in enumerate(values, start=1):
+        out.append(_require_finite_number(
+            f"monthly_usage_profile_kwh[{idx}]", value, minimum=0, maximum=1e6,
+        ))
+    return out
+
+
+def resolve_load_shape(config: dict, load_profile=_UNSET, load_shape_hourly=_UNSET) -> tuple[np.ndarray, str]:
+    """Resolve the 24-hour load shape from a custom array, a named preset or config."""
+    fin = config["finance"]
+    profiles = fin.get("load_profiles") or {}
+    if load_shape_hourly is not _UNSET and load_shape_hourly is not None:
+        return _normalise_load_shape(load_shape_hourly), "custom"
+    if load_profile is _UNSET or load_profile is None or (isinstance(load_profile, str) and not load_profile.strip()):
+        name = fin.get("default_load_profile") or "residential"
+        if profiles and name in profiles:
+            return _normalise_load_shape(profiles[name]), name
+        return _normalise_load_shape(fin["load_shape_hourly"]), "config"
+    if not isinstance(load_profile, str):
+        raise ValueError("load_profile must be a non-empty string")
+    name = load_profile.strip().lower()
+    if name in profiles:
+        return _normalise_load_shape(profiles[name]), name
+    if name == "config":
+        return _normalise_load_shape(fin["load_shape_hourly"]), "config"
+    available = ", ".join(sorted(profiles)) or "none"
+    raise ValueError(f"Unknown load_profile '{load_profile}'. Available: {available}")
+
+
+def _resolve_export_credit(site: dict, export_rate_rs_per_kwh=_UNSET,
+                           net_metering_pct: float = 1.0) -> dict:
+    """Resolve the per-site export credit rate and its low/base/high band.
+
+    ``net_metering_pct`` is retained as a compatibility eligibility multiplier
+    (1.0 = full site export rate, 0.0 = no export credit). It is NOT a fraction
+    of the retail tariff any more.
+    """
+    cfg = site.get("export_credit")
+    if not isinstance(cfg, dict):
+        raise ValueError(
+            "site config is missing export_credit.rate_rs_per_kwh; add a per-site export rate to config.json"
+        )
+    site_rate = _require_finite_number("export_credit.rate_rs_per_kwh", cfg.get("rate_rs_per_kwh"),
+                                       minimum=0, maximum=20)
+    site_low = _require_finite_number("export_credit.low_rs_per_kwh",
+                                      cfg.get("low_rs_per_kwh", site_rate), minimum=0, maximum=20)
+    site_high = _require_finite_number("export_credit.high_rs_per_kwh",
+                                       cfg.get("high_rs_per_kwh", site_rate), minimum=0, maximum=20)
+    if site_low > site_high:
+        raise ValueError("export_credit.low_rs_per_kwh cannot exceed high_rs_per_kwh")
+    pct = _require_finite_number("net_metering_pct", net_metering_pct, minimum=0, maximum=1)
+
+    overridden = export_rate_rs_per_kwh is not _UNSET and export_rate_rs_per_kwh is not None
+    if overridden:
+        base_rate = _require_finite_number("export_rate_rs_per_kwh", export_rate_rs_per_kwh,
+                                           minimum=0, maximum=20)
+        effective = base_rate * pct
+        effective_low = min(site_low * pct, effective)
+        effective_high = max(site_high * pct, effective)
+    else:
+        base_rate = site_rate
+        effective = base_rate * pct
+        effective_low = min(site_low * pct, effective)
+        effective_high = max(site_high * pct, effective)
+
+    return {
+        "rate_rs_per_kwh": round(base_rate, 4),
+        "low_rs_per_kwh": round(min(site_low, base_rate if overridden else site_low), 4),
+        "high_rs_per_kwh": round(max(site_high, base_rate if overridden else site_high), 4),
+        "eligibility_pct": pct,
+        "effective_rate_rs_per_kwh": round(effective, 4),
+        "effective_low_rs_per_kwh": round(effective_low, 4),
+        "effective_high_rs_per_kwh": round(effective_high, 4),
+        "basis": cfg.get("basis", "Site export credit rate (indicative)"),
+        "source": cfg.get("source"),
+        "note": cfg.get("note"),
+        "overridden": bool(overridden),
+    }
+
+
+def _resolve_state_subsidy(site: dict, system_kwp: float, state_subsidy_rs=_UNSET) -> float:
+    """Additional state subsidy (fixed + per-kWp, capped); zero unless configured."""
+    if state_subsidy_rs is not _UNSET and state_subsidy_rs is not None:
+        return round(_require_finite_number("state_subsidy_rs", state_subsidy_rs,
+                                            minimum=0, maximum=1e6), 2)
+    cfg = site.get("state_subsidy") or {}
+    if not isinstance(cfg, dict):
+        raise ValueError("state_subsidy must be an object or null")
+    fixed = _require_finite_number("state_subsidy.fixed_rs", cfg.get("fixed_rs", 0.0),
+                                   minimum=0, maximum=1e6)
+    per_kwp = _require_finite_number("state_subsidy.rs_per_kwp", cfg.get("rs_per_kwp", 0.0),
+                                     minimum=0, maximum=1e6)
+    total = fixed + per_kwp * float(system_kwp)
+    cap = cfg.get("cap_rs")
+    if cap is not None:
+        total = min(total, _require_finite_number("state_subsidy.cap_rs", cap, minimum=0, maximum=1e6))
+    return round(max(0.0, total), 2)
+
+
 def project_system(*, config: dict, city: str, system_kwp: float, install_cost_rs: float,
                    monthly_usage_kwh: float,
                    monthly_profile=None, hourly_kwh_per_kwp: pd.Series | None = None,
@@ -333,13 +457,18 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                    net_metering_pct=_UNSET, tariff_escalation=_UNSET, discount_rate=_UNSET,
                    horizon_years=_UNSET, degradation_rate=_UNSET, annual_om_rs=_UNSET,
                    om_escalation=_UNSET, inverter_replacement_year=_UNSET,
-                   inverter_replacement_cost_rs=_UNSET) -> dict:
+                   inverter_replacement_cost_rs=_UNSET,
+                   monthly_usage_profile_kwh=_UNSET, load_profile=_UNSET,
+                   load_shape_hourly=_UNSET, export_rate_rs_per_kwh=_UNSET,
+                   state_subsidy_rs=_UNSET, generation_factor=_UNSET,
+                   include_sensitivity: bool = True) -> dict:
     """Project monthly cash flows and returns for a rooftop PV system.
 
-    All money values are nominal INR. ``monthly_profile`` is the site's
-    monthly generation climatology per kWp (rows with ``month`` and
-    ``kwh_per_kwp``); ``hourly_kwh_per_kwp`` is an optional representative
-    year used to split generation into self-consumed vs exported units.
+    All money values are nominal INR. Generation comes from the site's monthly
+    climatology per kWp (scaled by ``system_kwp``, degradation and an internal
+    ``generation_factor`` used for sensitivity runs). Exports are credited at
+    the site's configured Rs/kWh export rate (not a percentage of retail
+    tariff), escalated with ``tariff_escalation``.
     """
     fin = config["finance"]
     site = get_site(city, config)
@@ -348,10 +477,22 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     system_kwp = _require_finite_number("system_kwp", system_kwp, minimum=0, strict_min=True, maximum=100.0)
     install_cost_rs = _require_finite_number("install_cost_rs", install_cost_rs, minimum=0, strict_min=True, maximum=1e9)
     monthly_usage_kwh = _require_finite_number("monthly_usage_kwh", monthly_usage_kwh, minimum=0, maximum=1e6)
+    generation_factor = _require_finite_number(
+        "generation_factor", 1.0 if generation_factor is _UNSET else generation_factor,
+        minimum=0.1, maximum=3.0)
+
+    usage_profile = _validate_usage_profile(monthly_usage_profile_kwh, monthly_usage_kwh)
+    load_shape, load_profile_name = resolve_load_shape(config, load_profile, load_shape_hourly)
 
     net_metering_pct = _require_finite_number(
         "net_metering_pct", fin["net_metering_pct"] if net_metering_pct is _UNSET else net_metering_pct,
         minimum=0, maximum=1)
+    export_info = _resolve_export_credit(
+        site,
+        export_rate_rs_per_kwh=_UNSET if export_rate_rs_per_kwh is _UNSET else export_rate_rs_per_kwh,
+        net_metering_pct=net_metering_pct,
+    )
+
     tariff_escalation = _require_finite_number(
         "tariff_escalation", fin["tariff_escalation"] if tariff_escalation is _UNSET else tariff_escalation,
         minimum=0, maximum=0.25)
@@ -407,23 +548,26 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         raise ValueError("monthly_profile contains invalid kwh_per_kwp values")
 
     tariff = site["tariff"]
-    load_shape = fin["load_shape_hourly"]
 
     # Self-consumption ratio per calendar month.
-    if monthly_usage_kwh <= 0:
+    if sum(usage_profile) <= 0:
         sc_ratio = {m: 0.0 for m in range(1, 13)}
     elif hourly_kwh_per_kwp is not None and len(hourly_kwh_per_kwp) > 0:
-        split = self_consumption_split(hourly_kwh_per_kwp, system_kwp, monthly_usage_kwh, load_shape)
+        split = self_consumption_split(hourly_kwh_per_kwp, system_kwp, monthly_usage_kwh, load_shape,
+                                       monthly_usage_profile_kwh=usage_profile,
+                                       generation_factor=generation_factor)
         sc_ratio = {int(r.month): float(r.self_consumption_ratio) for r in split.itertuples()}
     else:
         # Fallback when no hourly profile is available: monthly energy balance.
         sc_ratio = {}
         for m in range(1, 13):
-            gen_m = float(kwh_per_kwp.loc[m]) * system_kwp
-            sc_ratio[m] = 0.0 if gen_m <= 0 else min(1.0, monthly_usage_kwh / gen_m)
+            gen_m = float(kwh_per_kwp.loc[m]) * system_kwp * generation_factor
+            sc_ratio[m] = 0.0 if gen_m <= 0 else min(1.0, usage_profile[m - 1] / gen_m)
 
-    subsidy = pm_surya_ghar_subsidy(system_kwp)
-    net_cost = max(0.0, install_cost_rs - subsidy)
+    pm_subsidy = pm_surya_ghar_subsidy(system_kwp)
+    state_subsidy = _resolve_state_subsidy(site, system_kwp, state_subsidy_rs)
+    total_subsidy = pm_subsidy + state_subsidy
+    net_cost = max(0.0, install_cost_rs - total_subsidy)
 
     rows: list[dict] = []
     cumulative = 0.0
@@ -434,6 +578,8 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     if cumulative_discounted >= 0 and net_cost == 0:
         payback_month_discounted = 0
 
+    export_rate = export_info["effective_rate_rs_per_kwh"]
+
     for yr in range(1, horizon_years + 1):
         mult = (1.0 + tariff_escalation) ** (yr - 1)
         degrade = (1.0 - degradation_rate) ** (yr - 1)
@@ -441,16 +587,15 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         om_month = om_year / 12.0
         replacement = inverter_replacement_cost_rs if (inverter_replacement_year == yr) else 0.0
 
-        bill_without = energy_charge(monthly_usage_kwh, tariff, mult)
-        blended = blended_tariff(monthly_usage_kwh, tariff, mult)
-
         for mo in range(1, 13):
+            usage_m = usage_profile[mo - 1]
             month_idx = (yr - 1) * 12 + mo
-            gen = float(kwh_per_kwp.loc[mo]) * system_kwp * degrade
+            gen = float(kwh_per_kwp.loc[mo]) * system_kwp * degrade * generation_factor
             self_kwh = gen * sc_ratio.get(mo, 0.0)
             export_kwh = gen - self_kwh
-            grid_savings = max(0.0, bill_without - energy_charge(max(monthly_usage_kwh - self_kwh, 0.0), tariff, mult))
-            export_credit = export_kwh * blended * net_metering_pct
+            bill_without = energy_charge(usage_m, tariff, mult)
+            grid_savings = max(0.0, bill_without - energy_charge(max(usage_m - self_kwh, 0.0), tariff, mult))
+            export_credit = export_kwh * export_rate * mult
             repl_this = replacement if mo == 1 else 0.0
             net_monthly = grid_savings + export_credit - om_month - repl_this
 
@@ -469,6 +614,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 "self_consumed_kwh": round(self_kwh, 2),
                 "exported_kwh": round(export_kwh, 2),
                 "tariff_multiplier": round(mult, 4),
+                "export_rate_rs_per_kwh": round(export_rate * mult, 4),
                 "grid_savings_rs": round(grid_savings, 2),
                 "export_credit_rs": round(export_credit, 2),
                 "om_cost_rs": round(om_month, 2),
@@ -488,7 +634,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     net_profit = cumulative - net_cost
     payback_years = round(payback_month / 12.0, 2) if payback_month is not None else None
     payback_discounted_years = round(payback_month_discounted / 12.0, 2) if payback_month_discounted is not None else None
-    specific_yield = float(kwh_per_kwp.sum())
+    specific_yield = float(kwh_per_kwp.sum()) * generation_factor
 
     site_summary = {
         "city": city,
@@ -507,14 +653,27 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             if key in site_meta:
                 site_summary[key] = site_meta[key]
 
-    return {
+    export_note = (
+        f"Exports credited at Rs {export_info['effective_rate_rs_per_kwh']:.2f}/kWh "
+        f"(site rate Rs {export_info['rate_rs_per_kwh']:.2f} x eligibility {net_metering_pct * 100:.0f}%), "
+        "escalated with tariff escalation. Fixed charges are not counted as savings. "
+        "Within-month retail netting/banking is not modelled, so this is conservative where exports offset imports at retail."
+    )
+
+    output = {
         "input": {
             "system_kwp": system_kwp,
             "install_cost_rs": install_cost_rs,
             "city": city,
             "site": site_summary,
             "monthly_usage_kwh": monthly_usage_kwh,
+            "monthly_usage_profile_kwh": [round(v, 2) for v in usage_profile],
+            "annual_usage_kwh": round(sum(usage_profile), 1),
+            "load_profile": load_profile_name,
+            "load_shape_hourly": [round(float(v), 6) for v in load_shape],
             "net_metering_pct": net_metering_pct,
+            "export_rate_rs_per_kwh": export_info["effective_rate_rs_per_kwh"],
+            "state_subsidy_rs": state_subsidy,
             "tariff_escalation": tariff_escalation,
             "discount_rate": discount_rate,
             "horizon_years": horizon_years,
@@ -525,7 +684,9 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             "inverter_replacement_cost_rs": round(inverter_replacement_cost_rs, 2),
         },
         "subsidy": {
-            "pm_surya_ghar_rs": subsidy,
+            "pm_surya_ghar_rs": pm_subsidy,
+            "state_subsidy_rs": round(state_subsidy, 2),
+            "total_subsidy_rs": round(total_subsidy, 2),
             "net_investment_rs": round(net_cost, 2),
         },
         "result": {
@@ -547,9 +708,154 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 "effective_from": tariff.get("effective_from"),
                 "source": tariff.get("source"),
                 "note": tariff.get("note"),
-                "net_metering_note": f"Exports credited at {net_metering_pct * 100:.0f}% of the consumer's blended effective tariff; "
-                                     "fixed charges are not counted as savings.",
+                "net_metering_note": export_note,
+                "export_credit": export_info,
             },
         },
         "monthly_cashflow": rows,
     }
+
+    if not include_sensitivity:
+        return output
+
+    # ── Sensitivity analysis (one driver at a time around the base case) ──
+    variant_base = dict(
+        config=config, city=city, system_kwp=system_kwp, install_cost_rs=install_cost_rs,
+        monthly_usage_kwh=monthly_usage_kwh, monthly_profile=monthly_profile,
+        hourly_kwh_per_kwp=hourly_kwh_per_kwp, site_meta=site_meta,
+        net_metering_pct=net_metering_pct, tariff_escalation=tariff_escalation,
+        discount_rate=discount_rate, horizon_years=horizon_years,
+        degradation_rate=degradation_rate, annual_om_rs=annual_om_rs,
+        om_escalation=om_escalation, inverter_replacement_year=inverter_replacement_year,
+        inverter_replacement_cost_rs=inverter_replacement_cost_rs,
+        monthly_usage_profile_kwh=usage_profile, load_shape_hourly=load_shape,
+        state_subsidy_rs=state_subsidy,
+        export_rate_rs_per_kwh=export_info["rate_rs_per_kwh"],
+        include_sensitivity=False,
+    )
+
+    def variant(**overrides) -> dict:
+        kwargs = dict(variant_base)
+        kwargs.update(overrides)
+        return project_system(**kwargs)
+
+    def summary(out: dict) -> dict:
+        r = out["result"]
+        return {
+            "payback_month": r["payback_month"],
+            "payback_readable": r["payback_readable"],
+            "npv_rs": r["npv_rs"],
+            "irr_annual_pct": r["irr_annual_pct"],
+            "net_profit_horizon_rs": r["net_profit_horizon_rs"],
+        }
+
+    export_scenarios = []
+    for case, rate in (("low", export_info["effective_low_rs_per_kwh"]),
+                       ("base", export_info["effective_rate_rs_per_kwh"]),
+                       ("high", export_info["effective_high_rs_per_kwh"])):
+        if case == "base" or abs(rate - export_info["effective_rate_rs_per_kwh"]) < 1e-12:
+            stats = summary(output)
+        else:
+            stats = summary(variant(net_metering_pct=1.0, export_rate_rs_per_kwh=rate))
+        export_scenarios.append({"case": case, "export_rate_rs_per_kwh": round(rate, 2), **stats})
+
+    tornado_specs = [
+        {
+            "driver": "export_rate", "label": "Export credit rate",
+            "low_label": f"Rs {export_info['effective_low_rs_per_kwh']:.2f}/kWh",
+            "high_label": f"Rs {export_info['effective_high_rs_per_kwh']:.2f}/kWh",
+            "low": dict(net_metering_pct=1.0, export_rate_rs_per_kwh=export_info["effective_low_rs_per_kwh"]),
+            "high": dict(net_metering_pct=1.0, export_rate_rs_per_kwh=export_info["effective_high_rs_per_kwh"]),
+        },
+        {
+            "driver": "tariff_escalation", "label": "Tariff escalation",
+            "low_label": f"{max(0.0, tariff_escalation - 0.02) * 100:.1f}%/yr",
+            "high_label": f"{min(0.25, tariff_escalation + 0.02) * 100:.1f}%/yr",
+            "low": dict(tariff_escalation=max(0.0, tariff_escalation - 0.02)),
+            "high": dict(tariff_escalation=min(0.25, tariff_escalation + 0.02)),
+        },
+        {
+            "driver": "discount_rate", "label": "Discount rate",
+            "low_label": f"{max(0.0, discount_rate - 0.02) * 100:.1f}%",
+            "high_label": f"{min(0.30, discount_rate + 0.02) * 100:.1f}%",
+            "low": dict(discount_rate=max(0.0, discount_rate - 0.02)),
+            "high": dict(discount_rate=min(0.30, discount_rate + 0.02)),
+        },
+        {
+            "driver": "install_cost_rs", "label": "Installed cost",
+            "low_label": f"Rs {install_cost_rs * 0.8:,.0f}",
+            "high_label": f"Rs {install_cost_rs * 1.2:,.0f}",
+            "low": dict(install_cost_rs=install_cost_rs * 0.8),
+            "high": dict(install_cost_rs=install_cost_rs * 1.2),
+        },
+        {
+            "driver": "degradation_rate", "label": "Panel degradation",
+            "low_label": f"{max(0.0, degradation_rate - 0.002) * 100:.1f}%/yr",
+            "high_label": f"{min(0.05, degradation_rate + 0.002) * 100:.1f}%/yr",
+            "low": dict(degradation_rate=max(0.0, degradation_rate - 0.002)),
+            "high": dict(degradation_rate=min(0.05, degradation_rate + 0.002)),
+        },
+        {
+            "driver": "monthly_usage_kwh", "label": "Electricity use",
+            "low_label": "-20%",
+            "high_label": "+20%",
+            "low": dict(monthly_usage_profile_kwh=[v * 0.8 for v in usage_profile]),
+            "high": dict(monthly_usage_profile_kwh=[v * 1.2 for v in usage_profile]),
+        },
+        {
+            "driver": "generation", "label": "Generation yield",
+            "low_label": "-10%",
+            "high_label": "+10%",
+            "low": dict(generation_factor=generation_factor * 0.9),
+            "high": dict(generation_factor=generation_factor * 1.1),
+        },
+        {
+            "driver": "annual_om_rs", "label": "Annual O&M",
+            "low_label": f"Rs {annual_om_rs * 0.75:,.0f}",
+            "high_label": f"Rs {annual_om_rs * 1.25:,.0f}",
+            "low": dict(annual_om_rs=annual_om_rs * 0.75),
+            "high": dict(annual_om_rs=annual_om_rs * 1.25),
+        },
+    ]
+
+    tornado = []
+    for spec in tornado_specs:
+        lo_kw, hi_kw = spec["low"], spec["high"]
+        if lo_kw == hi_kw:
+            continue
+        try:
+            lo_stats = summary(variant(**lo_kw))
+            hi_stats = summary(variant(**hi_kw))
+        except ValueError:
+            continue
+        row = {
+            "driver": spec["driver"],
+            "label": spec["label"],
+            "low_label": spec["low_label"],
+            "high_label": spec["high_label"],
+            "npv_low_rs": lo_stats["npv_rs"],
+            "npv_high_rs": hi_stats["npv_rs"],
+            "npv_swing_rs": abs(hi_stats["npv_rs"] - lo_stats["npv_rs"]),
+            "payback_low_month": lo_stats["payback_month"],
+            "payback_high_month": hi_stats["payback_month"],
+            "irr_low_pct": lo_stats["irr_annual_pct"],
+            "irr_high_pct": hi_stats["irr_annual_pct"],
+        }
+        tornado.append(row)
+    tornado.sort(key=lambda r: r["npv_swing_rs"], reverse=True)
+
+    output["sensitivity"] = {
+        "export_compensation": {
+            "scenarios": export_scenarios,
+            "note": (
+                "Low/base/high site export rates. Within-billing-period netting at retail is more valuable "
+                "than these surplus-settlement rates and is not modelled."
+            ),
+        },
+        "tornado": tornado,
+        "tornado_basis": (
+            f"{horizon_years}-year NPV at a {discount_rate * 100:.1f}% discount rate; one driver varied at a time."
+        ),
+        "base_npv_rs": output["result"]["npv_rs"],
+    }
+    return output

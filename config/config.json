@@ -60,19 +60,147 @@
     "om_escalation": 0.05,
     "inverter_replacement_year": 12,
     "inverter_replacement_rs_per_kwp": 8000.0,
-    "net_metering_pct": 0.8,
+    "net_metering_pct": 1.0,
     "load_shape_hourly": [
-      0.030, 0.022, 0.020, 0.020, 0.022, 0.030,
-      0.040, 0.048, 0.045, 0.038, 0.032, 0.030,
-      0.030, 0.030, 0.030, 0.034, 0.045, 0.060,
-      0.080, 0.090, 0.075, 0.062, 0.048, 0.038
-    ]
+      0.030031,
+      0.022022,
+      0.02002,
+      0.02002,
+      0.022022,
+      0.03003,
+      0.04004,
+      0.048048,
+      0.045045,
+      0.038038,
+      0.032032,
+      0.03003,
+      0.03003,
+      0.03003,
+      0.03003,
+      0.034034,
+      0.045045,
+      0.06006,
+      0.08008,
+      0.09009,
+      0.075075,
+      0.062062,
+      0.048048,
+      0.038038
+    ],
+    "export_credit_note": "Site export rate (Rs/kWh) x net_metering_pct (compatibility eligibility multiplier, default 1.0), escalated with the tariff escalation assumption. Values are indicative surplus-settlement rates; monthly netting at retail is not modelled.",
+    "load_profiles": {
+      "residential": [
+        0.030031,
+        0.022022,
+        0.02002,
+        0.02002,
+        0.022022,
+        0.03003,
+        0.04004,
+        0.048048,
+        0.045045,
+        0.038038,
+        0.032032,
+        0.03003,
+        0.03003,
+        0.03003,
+        0.03003,
+        0.034034,
+        0.045045,
+        0.06006,
+        0.08008,
+        0.09009,
+        0.075075,
+        0.062062,
+        0.048048,
+        0.038038
+      ],
+      "evening_heavy": [
+        0.02016,
+        0.015121,
+        0.012097,
+        0.012097,
+        0.014113,
+        0.020161,
+        0.028226,
+        0.032258,
+        0.030242,
+        0.028226,
+        0.02621,
+        0.02621,
+        0.028226,
+        0.028226,
+        0.030242,
+        0.034274,
+        0.045363,
+        0.065524,
+        0.100806,
+        0.120968,
+        0.105847,
+        0.080645,
+        0.058468,
+        0.03629
+      ],
+      "daytime_heavy": [
+        0.023631,
+        0.018904,
+        0.017013,
+        0.017013,
+        0.018904,
+        0.023629,
+        0.033081,
+        0.042533,
+        0.061437,
+        0.075614,
+        0.08034,
+        0.08034,
+        0.08034,
+        0.077505,
+        0.070888,
+        0.061437,
+        0.049149,
+        0.037807,
+        0.030246,
+        0.026465,
+        0.023629,
+        0.018904,
+        0.017013,
+        0.014178
+      ],
+      "flat": [
+        0.041659,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667,
+        0.041667
+      ]
+    },
+    "default_load_profile": "residential"
   },
   "sites": {
     "delhi": {
       "name": "New Delhi",
       "lat": 28.6139,
-      "lon": 77.2090,
+      "lon": 77.209,
       "altitude_m": 216,
       "tz": "Asia/Kolkata",
       "tilt_deg": 28.0,
@@ -82,16 +210,46 @@
         "effective_from": "2021-10-01",
         "source": "DERC domestic tariff schedule FY 2021-22 (slabs unchanged through FY 2025-26)",
         "slabs": [
-          {"upto_kwh": 200, "rate": 3.0},
-          {"upto_kwh": 400, "rate": 4.5},
-          {"upto_kwh": 800, "rate": 6.5},
-          {"upto_kwh": 1200, "rate": 7.0},
-          {"upto_kwh": null, "rate": 8.0}
+          {
+            "upto_kwh": 200,
+            "rate": 3.0
+          },
+          {
+            "upto_kwh": 400,
+            "rate": 4.5
+          },
+          {
+            "upto_kwh": 800,
+            "rate": 6.5
+          },
+          {
+            "upto_kwh": 1200,
+            "rate": 7.0
+          },
+          {
+            "upto_kwh": null,
+            "rate": 8.0
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.2,
         "fixed_charge_rs_per_kw_month": 110.0,
         "note": "Surcharge = 8% regulatory + 7% pension trust + 5% electricity tax on energy charges. FPPAS excluded. Delhi Govt subsidy (200 units free / 50% up to 400) not applied."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 5.5,
+        "low_rs_per_kwh": 4.5,
+        "high_rs_per_kwh": 5.92,
+        "basis": "APPC / net-metering surplus settlement (indicative)",
+        "source": "DERC tariff orders and Delhi Solar Policy 2023 appendix (APPC Rs 5.16-5.55/kWh for BYPL/BRPL/TPDDL in 2021-22); Eltron Energy state table (Dec 2026) reports Rs 5.92/kWh.",
+        "note": "BSES Rajdhani and Tata Power Delhi APPC differ; 5.50 is a blended base. Exported units banked and offset against imports at retail are worth more than this and are not modelled."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "mumbai": {
@@ -107,15 +265,42 @@
         "effective_from": "2026-04-01",
         "source": "MERC order 28 Mar 2025 (Adani Electricity Mumbai), FY 2026-27 domestic schedule",
         "slabs": [
-          {"upto_kwh": 100, "rate": 2.65},
-          {"upto_kwh": 300, "rate": 5.85},
-          {"upto_kwh": 500, "rate": 7.1},
-          {"upto_kwh": null, "rate": 8.35}
+          {
+            "upto_kwh": 100,
+            "rate": 2.65
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 5.85
+          },
+          {
+            "upto_kwh": 500,
+            "rate": 7.1
+          },
+          {
+            "upto_kwh": null,
+            "rate": 8.35
+          }
         ],
         "per_unit_addon": 2.28,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 110.0,
         "note": "per_unit_addon = wheeling charge Rs 2.28/unit. FAC and electricity duty excluded. Tata Power / BEST Mumbai rates differ."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.82,
+        "low_rs_per_kwh": 2.5,
+        "high_rs_per_kwh": 3.5,
+        "basis": "MERC generic rooftop solar tariff (indicative)",
+        "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
+        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "bangalore": {
@@ -131,12 +316,30 @@
         "effective_from": "2026-04-01",
         "source": "KERC order 27 Mar 2025, domestic LT-1 schedule FY 2026-27",
         "slabs": [
-          {"upto_kwh": null, "rate": 5.8}
+          {
+            "upto_kwh": null,
+            "rate": 5.8
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 150.0,
         "note": "Flat Rs 5.80/unit. FPPCA and electricity tax excluded. Gruha Jyothi free-units scheme not applied."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.58,
+        "low_rs_per_kwh": 2.14,
+        "high_rs_per_kwh": 3.89,
+        "basis": "KERC domestic rooftop export rate, subsidised system (indicative)",
+        "source": "KERC Distributed Solar PV Regulations 2026 (effective 25 Aug 2026): Rs 2.58/kWh for subsidised >3-10 kW domestic systems, Rs 2.14/kWh for >2-3 kW, Rs 1.96/kWh up to 2 kW; Rs 3.89/kWh without capital subsidy.",
+        "note": "Base assumes a subsidised 6 kWp system. The rate is fixed for 25 years under the 2026 order. Systems commissioned earlier retain their agreement rate."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "hyderabad": {
@@ -155,25 +358,52 @@
           {
             "max_usage": 100,
             "slabs": [
-              {"upto_kwh": 50, "rate": 1.95},
-              {"upto_kwh": 100, "rate": 3.1}
+              {
+                "upto_kwh": 50,
+                "rate": 1.95
+              },
+              {
+                "upto_kwh": 100,
+                "rate": 3.1
+              }
             ]
           },
           {
             "max_usage": 200,
             "slabs": [
-              {"upto_kwh": 100, "rate": 3.4},
-              {"upto_kwh": 200, "rate": 4.8}
+              {
+                "upto_kwh": 100,
+                "rate": 3.4
+              },
+              {
+                "upto_kwh": 200,
+                "rate": 4.8
+              }
             ]
           },
           {
             "max_usage": null,
             "slabs": [
-              {"upto_kwh": 200, "rate": 5.1},
-              {"upto_kwh": 300, "rate": 7.7},
-              {"upto_kwh": 400, "rate": 9.0},
-              {"upto_kwh": 800, "rate": 9.5},
-              {"upto_kwh": null, "rate": 10.0}
+              {
+                "upto_kwh": 200,
+                "rate": 5.1
+              },
+              {
+                "upto_kwh": 300,
+                "rate": 7.7
+              },
+              {
+                "upto_kwh": 400,
+                "rate": 9.0
+              },
+              {
+                "upto_kwh": 800,
+                "rate": 9.5
+              },
+              {
+                "upto_kwh": null,
+                "rate": 10.0
+              }
             ]
           }
         ],
@@ -182,6 +412,21 @@
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 10.0,
         "note": "Slab table changes with total monthly usage (100/200-unit steps). per_unit_addon = electricity duty Rs 0.06/unit. Breakpoints above 200 units (301-400, 401-800) should be re-verified against the latest TGERC order. Gruha Jyothi not applied."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.57,
+        "low_rs_per_kwh": 2.3,
+        "high_rs_per_kwh": 3.0,
+        "basis": "TGERC net-metering surplus settlement (indicative)",
+        "source": "TGERC Regulation No. 1 of 2025; Eltron Energy state table (Dec 2026) Rs 2.57/kWh; other trackers quote Rs 2.50-3.00/kWh.",
+        "note": "Telangana settles net metering month by month; period-of-day rules may apply. Value of within-month retail offset is not modelled."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "chennai": {
@@ -200,21 +445,51 @@
           {
             "max_usage": 250,
             "slabs": [
-              {"upto_kwh": 100, "rate": 0.0},
-              {"upto_kwh": 200, "rate": 4.7},
-              {"upto_kwh": 250, "rate": 6.3}
+              {
+                "upto_kwh": 100,
+                "rate": 0.0
+              },
+              {
+                "upto_kwh": 200,
+                "rate": 4.7
+              },
+              {
+                "upto_kwh": 250,
+                "rate": 6.3
+              }
             ]
           },
           {
             "max_usage": null,
             "slabs": [
-              {"upto_kwh": 50, "rate": 0.0},
-              {"upto_kwh": 200, "rate": 4.7},
-              {"upto_kwh": 250, "rate": 6.3},
-              {"upto_kwh": 300, "rate": 8.4},
-              {"upto_kwh": 400, "rate": 9.45},
-              {"upto_kwh": 500, "rate": 10.5},
-              {"upto_kwh": null, "rate": 11.55}
+              {
+                "upto_kwh": 50,
+                "rate": 0.0
+              },
+              {
+                "upto_kwh": 200,
+                "rate": 4.7
+              },
+              {
+                "upto_kwh": 250,
+                "rate": 6.3
+              },
+              {
+                "upto_kwh": 300,
+                "rate": 8.4
+              },
+              {
+                "upto_kwh": 400,
+                "rate": 9.45
+              },
+              {
+                "upto_kwh": 500,
+                "rate": 10.5
+              },
+              {
+                "upto_kwh": null,
+                "rate": 11.55
+              }
             ]
           }
         ],
@@ -223,6 +498,21 @@
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 0.0,
         "note": "Tamil Nadu bills every two months; thresholds here are monthly equivalents (bimonthly units / 2): 200 free/2 months = 100/month; the 500-unit cliff = 250/month. Fixed charge, fuel surcharge and duty excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.25,
+        "low_rs_per_kwh": 0.0,
+        "high_rs_per_kwh": 2.5,
+        "basis": "TNERC net-metering / net-billing export value (indicative, uncertain)",
+        "source": "TNERC net-metering and net-billing summaries: feed-in Rs 2.25-2.50/kWh; Eltron Energy (Dec 2026) reports zero cash payout for unadjusted year-end surplus in Tamil Nadu.",
+        "note": "Credits may only offset consumption within the billing period and lapse at year end. The low case (Rs 0) reflects that outcome; the base is deliberately conservative versus 1:1 retail netting."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "kolkata": {
@@ -238,17 +528,50 @@
         "effective_from": "2025-04-01",
         "source": "WBERC order 25 Mar 2025 (CESC domestic schedule)",
         "slabs": [
-          {"upto_kwh": 25, "rate": 5.18},
-          {"upto_kwh": 60, "rate": 5.69},
-          {"upto_kwh": 100, "rate": 6.7},
-          {"upto_kwh": 150, "rate": 7.45},
-          {"upto_kwh": 300, "rate": 7.62},
-          {"upto_kwh": null, "rate": 9.21}
+          {
+            "upto_kwh": 25,
+            "rate": 5.18
+          },
+          {
+            "upto_kwh": 60,
+            "rate": 5.69
+          },
+          {
+            "upto_kwh": 100,
+            "rate": 6.7
+          },
+          {
+            "upto_kwh": 150,
+            "rate": 7.45
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 7.62
+          },
+          {
+            "upto_kwh": null,
+            "rate": 9.21
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 15.0,
         "note": "MVCA and duty excluded. WBSEDCL (rest of West Bengal) rates are lower than CESC."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.75,
+        "low_rs_per_kwh": 0.0,
+        "high_rs_per_kwh": 4.37,
+        "basis": "WBERC prosumer export value (indicative, uncertain)",
+        "source": "WBERC Grid Interactive Rooftop Solar Regulations 2025; net-billing feed-in Rs 4.37/kWh (LT 2025-26); buy-back trackers quote Rs 2.75/kWh; year-end net-metering surplus may lapse.",
+        "note": "CESC's net-metering settlement can differ from WBSEDCL. Low case is zero payout for unadjusted surplus."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "pune": {
@@ -264,15 +587,42 @@
         "effective_from": "2026-04-01",
         "source": "MERC order 25 Mar 2026 (Case 75 of 2025), MSEDCL domestic schedule FY 2026-27",
         "slabs": [
-          {"upto_kwh": 100, "rate": 3.96},
-          {"upto_kwh": 300, "rate": 10.8},
-          {"upto_kwh": 500, "rate": 15.03},
-          {"upto_kwh": null, "rate": 17.53}
+          {
+            "upto_kwh": 100,
+            "rate": 3.96
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 10.8
+          },
+          {
+            "upto_kwh": 500,
+            "rate": 15.03
+          },
+          {
+            "upto_kwh": null,
+            "rate": 17.53
+          }
         ],
         "per_unit_addon": 1.6,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 130.0,
         "note": "per_unit_addon = wheeling charge Rs 1.60/unit. Fixed charge Rs 130/month single phase. FAC and duty excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.82,
+        "low_rs_per_kwh": 2.5,
+        "high_rs_per_kwh": 3.5,
+        "basis": "MERC generic rooftop solar tariff (indicative)",
+        "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
+        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "ahmedabad": {
@@ -288,14 +638,38 @@
         "effective_from": "2026-04-01",
         "source": "GERC order 2585/2025 (Torrent Power Ahmedabad) FY 2026-27 domestic schedule",
         "slabs": [
-          {"upto_kwh": 50, "rate": 3.2},
-          {"upto_kwh": 200, "rate": 3.95},
-          {"upto_kwh": null, "rate": 5.0}
+          {
+            "upto_kwh": 50,
+            "rate": 3.2
+          },
+          {
+            "upto_kwh": 200,
+            "rate": 3.95
+          },
+          {
+            "upto_kwh": null,
+            "rate": 5.0
+          }
         ],
         "per_unit_addon": 3.72,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 25.0,
         "note": "per_unit_addon = base FPPAS Rs 3.72/unit; variable FPPAS and duty excluded. State DISCOMs (UGVCL etc.) use different slabs."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.25,
+        "low_rs_per_kwh": 1.9,
+        "high_rs_per_kwh": 2.8,
+        "basis": "GERC / Torrent Power surplus buy-back (indicative)",
+        "source": "GERC order 2585/2025 (Torrent Power Ahmedabad) and Gujarat rooftop trackers: Rs 2.25-2.80/kWh surplus buy-back for domestic rooftop solar.",
+        "note": "State DISCOMs (UGVCL etc.) may differ. GERC's 2026 amendments restrict set-off for some non-domestic categories."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "jaipur": {
@@ -311,15 +685,42 @@
         "effective_from": "2026-04-01",
         "source": "RERC order 30 Mar 2026, FY 2026-27 domestic schedule",
         "slabs": [
-          {"upto_kwh": 50, "rate": 4.75},
-          {"upto_kwh": 150, "rate": 6.0},
-          {"upto_kwh": 500, "rate": 7.0},
-          {"upto_kwh": null, "rate": 7.5}
+          {
+            "upto_kwh": 50,
+            "rate": 4.75
+          },
+          {
+            "upto_kwh": 150,
+            "rate": 6.0
+          },
+          {
+            "upto_kwh": 500,
+            "rate": 7.0
+          },
+          {
+            "upto_kwh": null,
+            "rate": 7.5
+          }
         ],
         "per_unit_addon": 1.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 0.0,
         "note": "per_unit_addon = regulatory surcharge incl. base FPPAS Rs 1.00/unit above 100 units (Rs 0.70 up to 100). Fixed charge varies with usage (Rs 150-800/month) and is excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 3.26,
+        "low_rs_per_kwh": 2.85,
+        "high_rs_per_kwh": 3.65,
+        "basis": "JVVNL rooftop export tariff (indicative)",
+        "source": "JVVNL order dated 27 Oct 2025: Rs 3.26/kWh for net metering and Rs 3.65/kWh for net billing.",
+        "note": "Rajasthan buys domestic surplus at the previous year's competitive-bid benchmark; the net-billing rate is the high case."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "lucknow": {
@@ -335,14 +736,38 @@
         "effective_from": "2026-07-14",
         "source": "UPERC order 2 Jul 2026, UPPCL urban domestic schedule FY 2026-27",
         "slabs": [
-          {"upto_kwh": 150, "rate": 5.5},
-          {"upto_kwh": 300, "rate": 6.0},
-          {"upto_kwh": null, "rate": 6.5}
+          {
+            "upto_kwh": 150,
+            "rate": 5.5
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 6.0
+          },
+          {
+            "upto_kwh": null,
+            "rate": 6.5
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 110.0,
         "note": "FPPAS and electricity duty excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.0,
+        "low_rs_per_kwh": 2.0,
+        "high_rs_per_kwh": 3.0,
+        "basis": "UPERC / UPPCL surplus net-metering rate (indicative)",
+        "source": "UPERC RSPV Regulations (as amended to 2025) / UPPCL: Rs 2.00/kWh net-metering surplus rate; one FY 2025-26 tracker quotes Rs 3.00/kWh.",
+        "note": "Some trackers describe UP as net-billing only for new non-domestic connections; domestic PM Surya Ghar systems retain net metering."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "chandigarh": {
@@ -358,16 +783,46 @@
         "effective_from": "2026-04-01",
         "source": "JERC order 30 Oct 2025, FY 2026-27 domestic schedule",
         "slabs": [
-          {"upto_kwh": 100, "rate": 2.95},
-          {"upto_kwh": 200, "rate": 3.75},
-          {"upto_kwh": 300, "rate": 4.8},
-          {"upto_kwh": 400, "rate": 5.0},
-          {"upto_kwh": null, "rate": 5.4}
+          {
+            "upto_kwh": 100,
+            "rate": 2.95
+          },
+          {
+            "upto_kwh": 200,
+            "rate": 3.75
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 4.8
+          },
+          {
+            "upto_kwh": 400,
+            "rate": 5.0
+          },
+          {
+            "upto_kwh": null,
+            "rate": 5.4
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 30.0,
         "note": "Electricity duty excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 3.61,
+        "low_rs_per_kwh": 3.2,
+        "high_rs_per_kwh": 4.0,
+        "basis": "CPDL APPC for year-end surplus (indicative)",
+        "source": "CPDL / JERC: APPC Rs 3.61/kWh credited for FY 2025-26 surplus (reported July 2026).",
+        "note": "Lower of APPC and feed-in tariff applies under JERC regulations; actual APPC is revised annually."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     },
     "bhopal": {
@@ -383,15 +838,42 @@
         "effective_from": "2026-04-01",
         "source": "MPERC order 26 Mar 2026, FY 2026-27 urban domestic schedule",
         "slabs": [
-          {"upto_kwh": 50, "rate": 4.71},
-          {"upto_kwh": 150, "rate": 5.67},
-          {"upto_kwh": 300, "rate": 7.05},
-          {"upto_kwh": null, "rate": 7.24}
+          {
+            "upto_kwh": 50,
+            "rate": 4.71
+          },
+          {
+            "upto_kwh": 150,
+            "rate": 5.67
+          },
+          {
+            "upto_kwh": 300,
+            "rate": 7.05
+          },
+          {
+            "upto_kwh": null,
+            "rate": 7.24
+          }
         ],
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 134.0,
         "note": "Fixed charge varies with usage (Rs 81 up to 50 units, Rs 134 up to 150 units, higher above). FPPAS excluded."
+      },
+      "export_credit": {
+        "rate_rs_per_kwh": 2.14,
+        "low_rs_per_kwh": 1.9,
+        "high_rs_per_kwh": 2.65,
+        "basis": "MPERC APPC-linked surplus credit (indicative)",
+        "source": "MPERC RG-39(II) of 2024 (amended 2026); secondary sources quote APPC about Rs 2.14/kWh for 2026, with trackers ranging Rs 2.14-2.65/kWh.",
+        "note": "Surplus is credited against future bills, not paid in cash, with an October-September settlement year."
+      },
+      "state_subsidy": {
+        "fixed_rs": 0.0,
+        "rs_per_kwp": 0.0,
+        "cap_rs": null,
+        "source": "No universal additional state top-up encoded; verify the latest state notification.",
+        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
       }
     }
   }
