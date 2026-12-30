@@ -649,7 +649,10 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     }
     if site_meta:
         for key in ("n_years", "data_start", "data_end", "annual_kwh_per_kwp", "p50_annual_kwh_per_kwp",
-                    "p90_annual_kwh_per_kwp", "generated_at", "weather_source", "losses_pct_total"):
+                    "p90_annual_kwh_per_kwp", "generated_at", "weather_source", "losses_pct_total",
+                    "generation_basis", "layout_mode", "requested_kwp", "system_kwp_ref",
+                    "inverter", "inverter_paco_w", "dc_ac_ratio", "modules_total",
+                    "horizon_shading_loss_pct"):
             if key in site_meta:
                 site_summary[key] = site_meta[key]
 

@@ -122,8 +122,18 @@ def horizon_elevation(azimuth_deg: np.ndarray, horizon_cfg: dict) -> np.ndarray:
     return np.full_like(azimuth_deg, float(horizon_cfg.get("elevation_deg", 5.0)), dtype=float)
 
 
-def simulate(city: str = "delhi", config: dict | None = None) -> pd.DataFrame:
-    """Simulate hourly AC power for ``city`` and write processed data + metadata."""
+def simulate(city: str = "delhi", config: dict | None = None, *,
+             target_kwp: float | None = None,
+             output_dir: Path | None = None,
+             output_stem: str | None = None) -> pd.DataFrame:
+    """Simulate hourly AC power for ``city`` and write processed data + metadata.
+
+    With ``target_kwp`` the DC array is rebuilt for that capacity (module count
+    rounded to the nearest whole module), the inverter is auto-selected for the
+    resulting DC/AC ratio, and the pvlib model is re-run. This is used by the
+    optional per-system re-simulation cache. ``output_dir`` and ``output_stem``
+    keep custom runs separate from the reference site artifacts.
+    """
     config = config or load_config()
     key = city_key(city)
     sites = config["sites"]
@@ -131,11 +141,18 @@ def simulate(city: str = "delhi", config: dict | None = None) -> pd.DataFrame:
         raise KeyError(f"Unknown city '{city}'. Supported: {', '.join(sorted(sites))}")
     site = sites[key]
     scfg = config["system"]
+    out_dir = Path(output_dir) if output_dir else PROCESSED_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = output_stem or key
+    if target_kwp is not None:
+        if isinstance(target_kwp, bool) or not isinstance(target_kwp, (int, float)) \
+                or not np.isfinite(float(target_kwp)) or not 0.1 <= float(target_kwp) <= 100.0:
+            raise ValueError("target_kwp must be a finite number between 0.1 and 100")
 
     raw_csv = RAW_DIR / f"{key}_hourly.csv"
     raw_meta_path = RAW_DIR / f"{key}_meta.json"
-    out_csv = PROCESSED_DIR / f"{key}_hourly.csv"
-    out_meta_path = PROCESSED_DIR / f"{key}_sim_meta.json"
+    out_csv = out_dir / f"{stem}_hourly.csv"
+    out_meta_path = out_dir / f"{stem}_sim_meta.json"
 
     if not raw_csv.exists() or not raw_meta_path.exists():
         raise FileNotFoundError(
@@ -183,11 +200,22 @@ def simulate(city: str = "delhi", config: dict | None = None) -> pd.DataFrame:
     # --- System definition from config ---
     module_name = scfg["module_name"]
     inverter_name = scfg.get("inverter_name", "auto")
-    modules_per_string = int(scfg["modules_per_string"])
-    strings = int(scfg["strings_per_inverter"])
-
     module_params = _sam_db("CECMod")[module_name]
-    kwp = modules_per_string * strings * float(module_params["STC"]) / 1000.0
+    if target_kwp is None:
+        modules_per_string = int(scfg["modules_per_string"])
+        strings = int(scfg["strings_per_inverter"])
+        n_modules = modules_per_string * strings
+        layout_mode = "configured"
+    else:
+        # Round to the nearest whole module; keep all modules in one series
+        # string so the DC nameplate matches the requested size. Electrical
+        # string voltage is not validated by this financial simulation.
+        module_stc_w = float(module_params["STC"])
+        n_modules = max(1, int(round(float(target_kwp) * 1000.0 / module_stc_w)))
+        modules_per_string = n_modules
+        strings = 1
+        layout_mode = "resimulated"
+    kwp = n_modules * float(module_params["STC"]) / 1000.0
     if inverter_name in (None, "", "auto"):
         inverter_name = select_inverter(kwp, float(scfg.get("dc_ac_ratio_target", 1.2)),
                                         float(scfg.get("inverter_ac_voltage", 240.0)))
@@ -283,10 +311,13 @@ def simulate(city: str = "delhi", config: dict | None = None) -> pd.DataFrame:
         "azimuth_deg": azimuth,
         "system": {
             "system_kwp": round(kwp, 4),
+            "requested_kwp": None if target_kwp is None else round(float(target_kwp), 4),
+            "layout_mode": layout_mode,
             "module": module_name,
             "inverter": inverter_name,
             "inverter_paco_w": inverter_paco,
             "dc_ac_ratio": round(dc_ac_ratio, 3),
+            "modules_total": int(n_modules),
             "modules_per_string": modules_per_string,
             "strings_per_inverter": strings,
             "losses_pct": losses_pct,

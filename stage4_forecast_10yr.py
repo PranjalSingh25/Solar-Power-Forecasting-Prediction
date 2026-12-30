@@ -103,20 +103,19 @@ def _plot_profile(key: str, meta: dict, by_year: pd.Series, forecast_years: int,
     return out_path
 
 
-def build_forecast(city: str, config: dict | None = None) -> dict:
-    """Build and save the monthly + hourly per-kWp profile for ``city``."""
-    config = config or load_config()
+def profile_from_processed(city: str, config: dict, processed_csv: Path, sim_meta: dict, *,
+                           sites_dir: Path | None = None, write_plot: bool = False,
+                           plot_dir: Path | None = None) -> dict:
+    """Build a monthly + hourly per-kWp profile from a Stage 2 hourly output.
+
+    ``sim_meta`` is the matching simulation metadata. The helper is shared by
+    the reference Stage 4 flow and the optional per-system re-simulation cache.
+    """
     key = city_key(city)
     site = config["sites"][key]
+    sdir = Path(sites_dir) if sites_dir else SITES_DIR
+    sdir.mkdir(parents=True, exist_ok=True)
 
-    processed_csv = PROCESSED_DIR / f"{key}_hourly.csv"
-    sim_meta_path = PROCESSED_DIR / f"{key}_sim_meta.json"
-    if not processed_csv.exists() or not sim_meta_path.exists():
-        raise FileNotFoundError(
-            f"Processed hourly data for '{key}' not found in {PROCESSED_DIR}. "
-            f"Run stage2_simulate_pv.py --city {key} first."
-        )
-    sim_meta = json.loads(sim_meta_path.read_text(encoding="utf-8"))
     if abs(float(sim_meta["lat"]) - float(site["lat"])) > 1e-4 or \
             abs(float(sim_meta["lon"]) - float(site["lon"])) > 1e-4:
         raise ValueError(f"Simulation metadata for '{key}' does not match configured site coordinates.")
@@ -176,10 +175,11 @@ def build_forecast(city: str, config: dict | None = None) -> dict:
     hourly_file = f"{key}_hourly_1kwp.csv.gz"
     pd.DataFrame({"timestamp": rep.index.strftime("%Y-%m-%d %H:%M:%S"),
                   "kwh_per_kwp": np.round(rep.to_numpy(dtype=float), 6)}).to_csv(
-        SITES_DIR / hourly_file, index=False, compression="gzip"
+        sdir / hourly_file, index=False, compression="gzip"
     )
 
     fc_cfg = config.get("forecast", {})
+    layout_mode = sim_meta["system"].get("layout_mode", "configured")
     meta = {
         "city": key,
         "name": site.get("name", key.title()),
@@ -191,9 +191,14 @@ def build_forecast(city: str, config: dict | None = None) -> dict:
         "azimuth_deg": float(sim_meta["azimuth_deg"]),
         "discom": site.get("discom"),
         "system_kwp_ref": round(kwp_ref, 4),
+        "requested_kwp": sim_meta["system"].get("requested_kwp"),
+        "layout_mode": layout_mode,
+        "generation_basis": "resimulated" if layout_mode == "resimulated" else "reference_profile",
         "module": sim_meta["system"]["module"],
         "inverter": sim_meta["system"]["inverter"],
+        "inverter_paco_w": sim_meta["system"].get("inverter_paco_w"),
         "dc_ac_ratio": sim_meta["system"]["dc_ac_ratio"],
+        "modules_total": sim_meta["system"].get("modules_total"),
         "losses_pct_total": sim_meta["system"]["losses_pct_total"],
         "horizon_shading_loss_pct": sim_meta["results"]["horizon_shading_loss_pct"],
         "weather_source": sim_meta["weather"].get("weather_source"),
@@ -211,16 +216,37 @@ def build_forecast(city: str, config: dict | None = None) -> dict:
         "degradation_rate_per_year": float(fc_cfg.get("degradation_rate_per_year", 0.005)),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    (SITES_DIR / f"{key}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    (sdir / f"{key}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-    plot_path = _plot_profile(key, meta, annual, int(fc_cfg.get("years", 25)),
-                              float(fc_cfg.get("degradation_rate_per_year", 0.005)))
+    plot_path = None
+    if write_plot:
+        plot_path = _plot_profile(key, meta, annual, int(fc_cfg.get("years", 25)),
+                                  float(fc_cfg.get("degradation_rate_per_year", 0.005)))
 
     log.info("[%s] Mean annual yield %.0f kWh/kWp (P50 %.0f, P90 %.0f) | %d months profile | rep year %d",
              key, meta["annual_kwh_per_kwp"], meta["p50_annual_kwh_per_kwp"],
              meta["p90_annual_kwh_per_kwp"], len(profile_rows), rep_year)
-    log.info("[%s] Saved %s and %s; plot %s", key, SITES_DIR / f"{key}.json", hourly_file, plot_path.name)
+    if plot_path:
+        log.info("[%s] Saved %s and %s; plot %s", key, sdir / f"{key}.json", hourly_file, plot_path.name)
+    else:
+        log.info("[%s] Saved %s and %s", key, sdir / f"{key}.json", hourly_file)
     return meta
+
+
+def build_forecast(city: str, config: dict | None = None) -> dict:
+    """Build and save the monthly + hourly per-kWp profile for ``city``."""
+    config = config or load_config()
+    key = city_key(city)
+    processed_csv = PROCESSED_DIR / f"{key}_hourly.csv"
+    sim_meta_path = PROCESSED_DIR / f"{key}_sim_meta.json"
+    if not processed_csv.exists() or not sim_meta_path.exists():
+        raise FileNotFoundError(
+            f"Processed hourly data for '{key}' not found in {PROCESSED_DIR}. "
+            f"Run stage2_simulate_pv.py --city {key} first."
+        )
+    sim_meta = json.loads(sim_meta_path.read_text(encoding="utf-8"))
+    return profile_from_processed(key, config, processed_csv, sim_meta,
+                                  sites_dir=SITES_DIR, write_plot=True)
 
 
 def main(argv=None) -> int:
