@@ -1,0 +1,268 @@
+{
+  "info": {
+    "_postman_id": "5c7f1a1e-2f6b-4a0d-9b8e-solar-roi-0001",
+    "name": "Solar ROI Prediction API",
+    "description": "Ready-made requests for the Solar ROI Prediction API (v1.0.0). Start the server with `python app.py`, then set `baseUrl` if needed (default http://127.0.0.1:5001). Canonical routes are under /api/v1; legacy aliases are also included. Full contract: docs/openapi.yaml.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:5001"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health & index",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/health",
+            "description": "200 status=ok when the default city profile exists; 503 status=degraded otherwise."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200 or 503', () => pm.expect([200, 503]).to.include(pm.response.code));",
+                  "const d = pm.response.json();",
+                  "pm.test('reports profile readiness', () => { pm.expect(d).to.have.property('forecast_ready'); pm.expect(d).to.have.property('profiles_ready'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Root JSON index",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/",
+            "description": "Returns the API index when Accept prefers JSON."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sites",
+      "item": [
+        {
+          "name": "List configured sites and tariff basis",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/sites",
+            "description": "12 configured cities with coordinates, tariff source/effective date/note, subsidy slabs and finance defaults."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with 12 sites', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().sites).to.have.lengthOf(12); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Legacy alias: GET /tariffs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/tariffs",
+            "description": "Legacy alias for /api/v1/sites."
+          }
+        }
+      ]
+    },
+    {
+      "name": "ROI reports",
+      "item": [
+        {
+          "name": "Delhi 6 kWp — default assumptions",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "6 kWp, Rs 2,70,000 installed cost, 450 kWh/month, New Delhi, all finance defaults (25 years, 5% escalation, 7% discount, 80% net metering).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('has 25-year metrics', () => { pm.expect(d.result.horizon_years).to.eql(25); pm.expect(d.monthly_cashflow).to.have.lengthOf(300); pm.expect(d.subsidy.pm_surya_ghar_rs).to.eql(105000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delhi 3 kWp — subsidy and scaling",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "Same assumptions with 3 kWp. Generation should be about half of the 6 kWp case; subsidy is Rs 78,000.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 3.0,\n  \"install_cost_rs\": 135000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK and 3 kWp subsidy', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().subsidy.pm_surya_ghar_rs).to.eql(78000); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mumbai 6 kWp — different city profile",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "Switching city changes both the generation profile and the tariff schedule.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"mumbai\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "Custom assumptions — all optional fields",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "Shows every optional override. Rates are fractions (0.04 = 4%). inverter_replacement_year: null disables replacement.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 8.0,\n  \"install_cost_rs\": 360000,\n  \"monthly_usage_kwh\": 600,\n  \"city\": \"ahmedabad\",\n  \"net_metering_pct\": 0.75,\n  \"tariff_escalation\": 0.04,\n  \"discount_rate\": 0.08,\n  \"horizon_years\": 20,\n  \"degradation_rate\": 0.006,\n  \"annual_om_rs\": 6000,\n  \"om_escalation\": 0.06,\n  \"inverter_replacement_year\": null,\n  \"inverter_replacement_cost_rs\": 64000\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "Legacy alias: POST /roi-report",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/roi-report",
+            "description": "Legacy alias for /api/v1/roi-report.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Validation & errors",
+      "item": [
+        {
+          "name": "422 — unknown city and zero size",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "Expect 422 with fields for both city and system_kwp. Legacy 'generic' is also rejected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"atlantis\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 with field errors', () => { pm.response.to.have.status(422); const d = pm.response.json(); pm.expect(d.fields.map(f => f.field)).to.include.members(['system_kwp', 'city']); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "422 — percent passed instead of fraction",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "tariff_escalation must be a fraction in [0, 0.25]; 2.0 is rejected instead of producing an overflow.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\",\n  \"tariff_escalation\": 2.0\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "422 — missing and unknown fields",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "description": "Missing required fields, negative usage and an unknown field are all reported together.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"monthly_usage_kwh\": -10,\n  \"city\": \"delhi\",\n  \"roof_colour\": \"red\"\n}",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "400 — malformed JSON",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"system_kwp\": 6.0, ",
+              "options": { "raw": { "language": "json" } }
+            }
+          }
+        },
+        {
+          "name": "415 — non-JSON Content-Type",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "text/plain" }],
+            "url": "{{baseUrl}}/api/v1/roi-report",
+            "body": {
+              "mode": "raw",
+              "raw": "system_kwp=6&city=delhi"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

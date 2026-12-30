@@ -1,0 +1,398 @@
+{
+  "api_port": 5001,
+  "default_city": "delhi",
+  "default_system_kwp": 6.0,
+  "weather": {
+    "start_year": 2016,
+    "end_year": 2025,
+    "source": "NASA POWER API hourly (community=RE, time-standard=UTC)",
+    "parameters": [
+      "ALLSKY_SFC_SW_DWN",
+      "ALLSKY_SFC_SW_DNI",
+      "ALLSKY_SFC_SW_DIFF",
+      "T2M",
+      "WS10M",
+      "RH2M"
+    ],
+    "min_completeness": 0.99
+  },
+  "system": {
+    "module_name": "Canadian_Solar_Inc__CS6X_300M",
+    "inverter_name": "auto",
+    "modules_per_string": 10,
+    "strings_per_inverter": 2,
+    "dc_ac_ratio_target": 1.2,
+    "inverter_ac_voltage": 240,
+    "surface_tilt_deg": null,
+    "surface_azimuth_deg": 180.0,
+    "temperature_model": {
+      "type": "sapm",
+      "rack": "open_rack_glass_glass"
+    },
+    "horizon_shading": {
+      "elevation_deg": 5.0,
+      "comment": "Uniform 5-degree obstruction ring. Replace with a measured (azimuth, elevation) profile for a real site."
+    },
+    "losses_pct": {
+      "soiling": 2.5,
+      "shading": 0.0,
+      "snow": 0.0,
+      "mismatch": 2.0,
+      "wiring": 2.0,
+      "connections": 0.5,
+      "lid": 1.5,
+      "nameplate_rating": 1.0,
+      "age": 0.0,
+      "availability": 1.5
+    }
+  },
+  "forecast": {
+    "years": 25,
+    "degradation_rate_per_year": 0.005,
+    "comment": "Monthly climatology per kWp tiled across `years` with panel degradation. This is not a weather forecast."
+  },
+  "finance": {
+    "horizon_years": 25,
+    "degradation_rate_per_year": 0.005,
+    "discount_rate": 0.07,
+    "tariff_escalation": 0.05,
+    "om_rs_per_kwp_year": 750.0,
+    "om_escalation": 0.05,
+    "inverter_replacement_year": 12,
+    "inverter_replacement_rs_per_kwp": 8000.0,
+    "net_metering_pct": 0.8,
+    "load_shape_hourly": [
+      0.030, 0.022, 0.020, 0.020, 0.022, 0.030,
+      0.040, 0.048, 0.045, 0.038, 0.032, 0.030,
+      0.030, 0.030, 0.030, 0.034, 0.045, 0.060,
+      0.080, 0.090, 0.075, 0.062, 0.048, 0.038
+    ]
+  },
+  "sites": {
+    "delhi": {
+      "name": "New Delhi",
+      "lat": 28.6139,
+      "lon": 77.2090,
+      "altitude_m": 216,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 28.0,
+      "azimuth_deg": 180.0,
+      "discom": "BSES Rajdhani / Tata Power Delhi (DERC)",
+      "tariff": {
+        "effective_from": "2021-10-01",
+        "source": "DERC domestic tariff schedule FY 2021-22 (slabs unchanged through FY 2025-26)",
+        "slabs": [
+          {"upto_kwh": 200, "rate": 3.0},
+          {"upto_kwh": 400, "rate": 4.5},
+          {"upto_kwh": 800, "rate": 6.5},
+          {"upto_kwh": 1200, "rate": 7.0},
+          {"upto_kwh": null, "rate": 8.0}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.2,
+        "fixed_charge_rs_per_kw_month": 110.0,
+        "note": "Surcharge = 8% regulatory + 7% pension trust + 5% electricity tax on energy charges. FPPAS excluded. Delhi Govt subsidy (200 units free / 50% up to 400) not applied."
+      }
+    },
+    "mumbai": {
+      "name": "Mumbai",
+      "lat": 19.076,
+      "lon": 72.8777,
+      "altitude_m": 14,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 19.0,
+      "azimuth_deg": 180.0,
+      "discom": "Adani Electricity Mumbai (MERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "MERC order 28 Mar 2025 (Adani Electricity Mumbai), FY 2026-27 domestic schedule",
+        "slabs": [
+          {"upto_kwh": 100, "rate": 2.65},
+          {"upto_kwh": 300, "rate": 5.85},
+          {"upto_kwh": 500, "rate": 7.1},
+          {"upto_kwh": null, "rate": 8.35}
+        ],
+        "per_unit_addon": 2.28,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 110.0,
+        "note": "per_unit_addon = wheeling charge Rs 2.28/unit. FAC and electricity duty excluded. Tata Power / BEST Mumbai rates differ."
+      }
+    },
+    "bangalore": {
+      "name": "Bengaluru",
+      "lat": 12.9716,
+      "lon": 77.5946,
+      "altitude_m": 920,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 13.0,
+      "azimuth_deg": 180.0,
+      "discom": "BESCOM (KERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "KERC order 27 Mar 2025, domestic LT-1 schedule FY 2026-27",
+        "slabs": [
+          {"upto_kwh": null, "rate": 5.8}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 150.0,
+        "note": "Flat Rs 5.80/unit. FPPCA and electricity tax excluded. Gruha Jyothi free-units scheme not applied."
+      }
+    },
+    "hyderabad": {
+      "name": "Hyderabad",
+      "lat": 17.385,
+      "lon": 78.4867,
+      "altitude_m": 542,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 17.0,
+      "azimuth_deg": 180.0,
+      "discom": "TGSPDCL / TGNPDCL (TGERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "TGERC retail supply tariff order FY 2026-27 (domestic); slab tables via benchmarksutra.in / bijliwise.in (checked Nov 2026)",
+        "usage_tiers": [
+          {
+            "max_usage": 100,
+            "slabs": [
+              {"upto_kwh": 50, "rate": 1.95},
+              {"upto_kwh": 100, "rate": 3.1}
+            ]
+          },
+          {
+            "max_usage": 200,
+            "slabs": [
+              {"upto_kwh": 100, "rate": 3.4},
+              {"upto_kwh": 200, "rate": 4.8}
+            ]
+          },
+          {
+            "max_usage": null,
+            "slabs": [
+              {"upto_kwh": 200, "rate": 5.1},
+              {"upto_kwh": 300, "rate": 7.7},
+              {"upto_kwh": 400, "rate": 9.0},
+              {"upto_kwh": 800, "rate": 9.5},
+              {"upto_kwh": null, "rate": 10.0}
+            ]
+          }
+        ],
+        "slabs": [],
+        "per_unit_addon": 0.06,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 10.0,
+        "note": "Slab table changes with total monthly usage (100/200-unit steps). per_unit_addon = electricity duty Rs 0.06/unit. Breakpoints above 200 units (301-400, 401-800) should be re-verified against the latest TGERC order. Gruha Jyothi not applied."
+      }
+    },
+    "chennai": {
+      "name": "Chennai",
+      "lat": 13.0827,
+      "lon": 80.2707,
+      "altitude_m": 6,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 13.0,
+      "azimuth_deg": 180.0,
+      "discom": "TANGEDCO / TNPDCL (TNERC)",
+      "tariff": {
+        "effective_from": "2026-05-10",
+        "source": "TNERC Order No. 3 of 2025 + TN Govt 200-free-unit order (May 2026), via gogglesenergy.com/tneb-tariff-2026",
+        "usage_tiers": [
+          {
+            "max_usage": 250,
+            "slabs": [
+              {"upto_kwh": 100, "rate": 0.0},
+              {"upto_kwh": 200, "rate": 4.7},
+              {"upto_kwh": 250, "rate": 6.3}
+            ]
+          },
+          {
+            "max_usage": null,
+            "slabs": [
+              {"upto_kwh": 50, "rate": 0.0},
+              {"upto_kwh": 200, "rate": 4.7},
+              {"upto_kwh": 250, "rate": 6.3},
+              {"upto_kwh": 300, "rate": 8.4},
+              {"upto_kwh": 400, "rate": 9.45},
+              {"upto_kwh": 500, "rate": 10.5},
+              {"upto_kwh": null, "rate": 11.55}
+            ]
+          }
+        ],
+        "slabs": [],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 0.0,
+        "note": "Tamil Nadu bills every two months; thresholds here are monthly equivalents (bimonthly units / 2): 200 free/2 months = 100/month; the 500-unit cliff = 250/month. Fixed charge, fuel surcharge and duty excluded."
+      }
+    },
+    "kolkata": {
+      "name": "Kolkata",
+      "lat": 22.5726,
+      "lon": 88.3639,
+      "altitude_m": 9,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 22.0,
+      "azimuth_deg": 180.0,
+      "discom": "CESC (WBERC)",
+      "tariff": {
+        "effective_from": "2025-04-01",
+        "source": "WBERC order 25 Mar 2025 (CESC domestic schedule)",
+        "slabs": [
+          {"upto_kwh": 25, "rate": 5.18},
+          {"upto_kwh": 60, "rate": 5.69},
+          {"upto_kwh": 100, "rate": 6.7},
+          {"upto_kwh": 150, "rate": 7.45},
+          {"upto_kwh": 300, "rate": 7.62},
+          {"upto_kwh": null, "rate": 9.21}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 15.0,
+        "note": "MVCA and duty excluded. WBSEDCL (rest of West Bengal) rates are lower than CESC."
+      }
+    },
+    "pune": {
+      "name": "Pune",
+      "lat": 18.5204,
+      "lon": 73.8567,
+      "altitude_m": 560,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 18.0,
+      "azimuth_deg": 180.0,
+      "discom": "MSEDCL (MERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "MERC order 25 Mar 2026 (Case 75 of 2025), MSEDCL domestic schedule FY 2026-27",
+        "slabs": [
+          {"upto_kwh": 100, "rate": 3.96},
+          {"upto_kwh": 300, "rate": 10.8},
+          {"upto_kwh": 500, "rate": 15.03},
+          {"upto_kwh": null, "rate": 17.53}
+        ],
+        "per_unit_addon": 1.6,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 130.0,
+        "note": "per_unit_addon = wheeling charge Rs 1.60/unit. Fixed charge Rs 130/month single phase. FAC and duty excluded."
+      }
+    },
+    "ahmedabad": {
+      "name": "Ahmedabad",
+      "lat": 23.0225,
+      "lon": 72.5714,
+      "altitude_m": 53,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 23.0,
+      "azimuth_deg": 180.0,
+      "discom": "Torrent Power Ahmedabad (GERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "GERC order 2585/2025 (Torrent Power Ahmedabad) FY 2026-27 domestic schedule",
+        "slabs": [
+          {"upto_kwh": 50, "rate": 3.2},
+          {"upto_kwh": 200, "rate": 3.95},
+          {"upto_kwh": null, "rate": 5.0}
+        ],
+        "per_unit_addon": 3.72,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 25.0,
+        "note": "per_unit_addon = base FPPAS Rs 3.72/unit; variable FPPAS and duty excluded. State DISCOMs (UGVCL etc.) use different slabs."
+      }
+    },
+    "jaipur": {
+      "name": "Jaipur",
+      "lat": 26.9124,
+      "lon": 75.7873,
+      "altitude_m": 431,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 27.0,
+      "azimuth_deg": 180.0,
+      "discom": "JVVNL (RERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "RERC order 30 Mar 2026, FY 2026-27 domestic schedule",
+        "slabs": [
+          {"upto_kwh": 50, "rate": 4.75},
+          {"upto_kwh": 150, "rate": 6.0},
+          {"upto_kwh": 500, "rate": 7.0},
+          {"upto_kwh": null, "rate": 7.5}
+        ],
+        "per_unit_addon": 1.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 0.0,
+        "note": "per_unit_addon = regulatory surcharge incl. base FPPAS Rs 1.00/unit above 100 units (Rs 0.70 up to 100). Fixed charge varies with usage (Rs 150-800/month) and is excluded."
+      }
+    },
+    "lucknow": {
+      "name": "Lucknow",
+      "lat": 26.8467,
+      "lon": 80.9462,
+      "altitude_m": 123,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 27.0,
+      "azimuth_deg": 180.0,
+      "discom": "UPPCL (UPERC)",
+      "tariff": {
+        "effective_from": "2026-07-14",
+        "source": "UPERC order 2 Jul 2026, UPPCL urban domestic schedule FY 2026-27",
+        "slabs": [
+          {"upto_kwh": 150, "rate": 5.5},
+          {"upto_kwh": 300, "rate": 6.0},
+          {"upto_kwh": null, "rate": 6.5}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 110.0,
+        "note": "FPPAS and electricity duty excluded."
+      }
+    },
+    "chandigarh": {
+      "name": "Chandigarh",
+      "lat": 30.7333,
+      "lon": 76.7794,
+      "altitude_m": 350,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 30.0,
+      "azimuth_deg": 180.0,
+      "discom": "JERC (UT Chandigarh)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "JERC order 30 Oct 2025, FY 2026-27 domestic schedule",
+        "slabs": [
+          {"upto_kwh": 100, "rate": 2.95},
+          {"upto_kwh": 200, "rate": 3.75},
+          {"upto_kwh": 300, "rate": 4.8},
+          {"upto_kwh": 400, "rate": 5.0},
+          {"upto_kwh": null, "rate": 5.4}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 30.0,
+        "note": "Electricity duty excluded."
+      }
+    },
+    "bhopal": {
+      "name": "Bhopal",
+      "lat": 23.2599,
+      "lon": 77.4126,
+      "altitude_m": 527,
+      "tz": "Asia/Kolkata",
+      "tilt_deg": 23.0,
+      "azimuth_deg": 180.0,
+      "discom": "MPPKVVCL (MPERC)",
+      "tariff": {
+        "effective_from": "2026-04-01",
+        "source": "MPERC order 26 Mar 2026, FY 2026-27 urban domestic schedule",
+        "slabs": [
+          {"upto_kwh": 50, "rate": 4.71},
+          {"upto_kwh": 150, "rate": 5.67},
+          {"upto_kwh": 300, "rate": 7.05},
+          {"upto_kwh": null, "rate": 7.24}
+        ],
+        "per_unit_addon": 0.0,
+        "surcharge_pct": 0.0,
+        "fixed_charge_rs_per_kw_month": 134.0,
+        "note": "Fixed charge varies with usage (Rs 81 up to 50 units, Rs 134 up to 150 units, higher above). FPPAS excluded."
+      }
+    }
+  }
+}

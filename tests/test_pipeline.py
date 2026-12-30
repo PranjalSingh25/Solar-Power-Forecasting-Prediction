@@ -1,0 +1,921 @@
+"""Test suite for the solar ROI pipeline (P0 correctness rewrite).
+
+Unit / API tests run against a synthetic per-city profile fixture (see
+``tests/conftest.py``) so they never skip. ``TestRealArtifacts`` checks the
+actual generated data and skips only when the pipeline has not been run.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from solar_common import (
+    _compute_irr,
+    _npv,
+    blended_tariff,
+    city_key,
+    energy_charge,
+    get_site,
+    load_site_profile,
+    pm_surya_ghar_subsidy,
+    project_system,
+    self_consumption_split,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+RAW_DIR = ROOT / "data" / "raw"
+PROCESSED_DIR = ROOT / "data" / "processed"
+SITES_DIR = PROCESSED_DIR / "sites"
+
+EXPECTED_CITIES = {
+    "delhi", "mumbai", "bangalore", "hyderabad", "chennai", "kolkata", "pune",
+    "ahmedabad", "jaipur", "lucknow", "chandigarh", "bhopal",
+}
+
+
+def _run(config, profile, *, city="delhi", kwp=6.0, cost=270_000, usage=450.0, **overrides):
+    kwargs = dict(
+        config=config,
+        city=city,
+        system_kwp=kwp,
+        install_cost_rs=cost,
+        monthly_usage_kwh=usage,
+        monthly_profile=profile["monthly"],
+        hourly_kwh_per_kwp=profile["hourly"],
+        site_meta=profile["meta"],
+    )
+    kwargs.update(overrides)
+    return project_system(**kwargs)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestConfig:
+    def test_sites_present_without_generic_fallback(self, config):
+        # 12 real cities were required; the legacy "generic" tariff must be gone.
+        assert EXPECTED_CITIES <= set(config["sites"])
+        assert "generic" not in config["sites"]
+        assert len(config["sites"]) == 12
+
+    def test_every_site_has_valid_geometry_and_timezone(self, config):
+        for key, site in config["sites"].items():
+            assert 8.0 <= site["lat"] <= 35.0, key
+            assert 68.0 <= site["lon"] <= 90.0, key
+            assert isinstance(site.get("altitude_m"), (int, float)), key
+            assert site["tz"] == "Asia/Kolkata", key
+            assert 0.0 <= site["tilt_deg"] <= 45.0, key
+            assert 90.0 <= site["azimuth_deg"] <= 270.0, key
+            assert site.get("name") and site.get("discom"), key
+
+    def test_delhi_is_new_delhi_not_45n(self, config):
+        delhi = config["sites"]["delhi"]
+        assert abs(delhi["lat"] - 28.6139) < 1e-3
+        assert abs(delhi["lon"] - 77.2090) < 1e-3
+
+    def test_every_site_has_a_sourced_tariff(self, config):
+        for key, site in config["sites"].items():
+            tariff = site["tariff"]
+            assert tariff.get("source"), key
+            assert tariff.get("effective_from"), key
+            assert tariff.get("slabs") or tariff.get("usage_tiers"), key
+            tables = tariff.get("usage_tiers") or [{"slabs": tariff["slabs"]}]
+            for i, table in enumerate(tables):
+                slabs = table["slabs"]
+                if i == len(tables) - 1:
+                    assert slabs[-1]["upto_kwh"] is None, key
+                else:
+                    assert slabs[-1]["upto_kwh"] is not None, key
+                finite = [float(s["upto_kwh"]) for s in slabs if s["upto_kwh"] is not None]
+                assert finite == sorted(finite) and len(finite) == len(set(finite)), key
+                for slab in slabs:
+                    assert float(slab["rate"]) >= 0.0, key
+
+    def test_defaults_and_finance_keys(self, config):
+        assert config["default_city"] in config["sites"]
+        assert config["default_system_kwp"] > 0
+        assert config["forecast"]["years"] == 25
+        fin = config["finance"]
+        for key in ("horizon_years", "discount_rate", "tariff_escalation",
+                    "om_rs_per_kwp_year", "om_escalation", "net_metering_pct",
+                    "inverter_replacement_year", "load_shape_hourly"):
+            assert key in fin, key
+        assert len(fin["load_shape_hourly"]) == 24
+        assert fin["load_shape_hourly"].__class__ is list
+        assert sum(fin["load_shape_hourly"]) == pytest.approx(1.0, abs=0.02)
+        assert config["system"]["losses_pct"]["soiling"] > 0
+        assert sum(config["system"]["losses_pct"].values()) > 5.0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Subsidy
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestSubsidy:
+    @pytest.mark.parametrize("kwp,expected", [
+        (0.5, 30_000), (1.0, 30_000),
+        (1.01, 60_000), (1.5, 60_000), (2.0, 60_000),
+        (2.5, 78_000), (3.0, 78_000),
+        (4.0, 87_000), (4.5, 91_500), (6.0, 105_000), (10.0, 141_000),
+        (15.0, 141_000), (100.0, 141_000),
+    ])
+    def test_slabs_and_cap(self, kwp, expected):
+        assert pm_surya_ghar_subsidy(kwp) == expected
+
+    @pytest.mark.parametrize("bad", [0, 0.0, -1, -6.0, float("nan"), float("inf"),
+                                     "3", None, True, False])
+    def test_invalid_sizes_raise(self, bad):
+        with pytest.raises(ValueError):
+            pm_surya_ghar_subsidy(bad)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# IRR
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestIRR:
+    def test_matches_polynomial_root(self):
+        cfs = [-1000.0, 500.0, 500.0, 500.0]
+        irr = _compute_irr(cfs)
+        assert irr is not None and math.isfinite(irr)
+        # Independent solution: sum(cf_t * x^t) = 0 with x = 1/(1+r).
+        roots = np.roots(cfs[::-1])
+        real_positive = [x.real for x in roots if abs(x.imag) < 1e-9 and x.real > 0]
+        assert real_positive
+        expected = 1.0 / max(real_positive) - 1.0
+        assert irr == pytest.approx(expected, abs=1e-7)
+        assert abs(_npv(irr, cfs)) < 1e-5
+
+    def test_monthly_irr_annualises(self):
+        irr_m = _compute_irr([-165_000.0] + [2500.0] * 300)
+        assert irr_m is not None
+        annual = (1 + irr_m) ** 12 - 1
+        assert annual == pytest.approx(0.199, abs=0.005)  # ~2500*12/165000 = 18.2% simple
+
+    def test_no_sign_change_returns_none(self):
+        assert _compute_irr([-100.0, -100.0, -100.0]) is None
+        assert _compute_irr([100.0, 100.0]) is None
+        assert _compute_irr([0.0, 0.0, 0.0]) is None
+        assert _compute_irr([]) is None
+        assert _compute_irr([-100.0]) is None
+
+    def test_zero_investment_returns_none(self):
+        # Used to crash the API with 500 / OverflowError.
+        assert _compute_irr([0.0, 100.0, 100.0]) is None
+        assert _compute_irr([-0.0, 0.0, 0.0]) is None
+
+    def test_huge_cashflows_do_not_overflow(self):
+        # Scale invariance: a billion-times-larger project has the same IRR.
+        base = _compute_irr([-1000.0, 500.0, 500.0, 500.0])
+        scaled = _compute_irr([-1e12, 5e11, 5e11, 5e11])
+        assert scaled == pytest.approx(base, abs=1e-7)
+        # Extreme series must not raise OverflowError; None is acceptable.
+        try:
+            irr = _compute_irr([-1.0, 1e300, 1e300])
+        except OverflowError:
+            pytest.fail("_compute_irr overflowed on huge cash flows")
+        assert irr is None or math.isfinite(irr)
+
+    def test_non_finite_inputs_return_none(self):
+        assert _compute_irr([-100.0, float("nan"), 200.0]) is None
+        assert _compute_irr([-100.0, float("inf")]) is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tariffs
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestTariffs:
+    def test_delhi_progressive_slabs(self, config):
+        tariff = config["sites"]["delhi"]["tariff"]
+        assert energy_charge(0, tariff) == 0.0
+        # 100 units: 100 * 3.0, plus 20% surcharge.
+        assert energy_charge(100, tariff) == pytest.approx(360.0)
+        # 300 units: 200*3.0 + 100*4.5 = 1050, *1.2 = 1260 (NOT 300*4.5*1.2).
+        assert energy_charge(300, tariff) == pytest.approx(1260.0)
+        # 1000 units: 600+900+2600+1400 = 5500, *1.2 = 6600.
+        assert energy_charge(1000, tariff) == pytest.approx(6600.0)
+        # 1500 units: 600 + 900 + 2600 + 400*7.0 + 300*8.0 = 9300, *1.2 = 11160.
+        assert energy_charge(1500, tariff) == pytest.approx((600 + 900 + 2600 + 400 * 7.0 + 300 * 8.0) * 1.2)
+
+    def test_delhi_blended_rate_is_below_top_slab(self, config):
+        tariff = config["sites"]["delhi"]["tariff"]
+        blended = blended_tariff(300, tariff)
+        assert blended == pytest.approx(1260.0 / 300.0)
+        assert blended < 8.0 * 1.2
+        # Zero usage falls back to the top-slab marginal rate.
+        assert blended_tariff(0, tariff) == pytest.approx(8.0 * 1.2)
+
+    def test_tariff_escalation_multiplies_rates(self, config):
+        tariff = config["sites"]["delhi"]["tariff"]
+        assert energy_charge(300, tariff, multiplier=1.05) == pytest.approx(1260.0 * 1.05)
+
+    def test_telangana_usage_tiers(self, config):
+        tariff = config["sites"]["hyderabad"]["tariff"]
+        # <=100 units: 50*1.95 + 30*3.10 + 80*0.06 duty.
+        assert energy_charge(80, tariff) == pytest.approx(50 * 1.95 + 30 * 3.10 + 80 * 0.06)
+        # 101-200 units: the whole table switches to 3.40 / 4.80.
+        assert energy_charge(150, tariff) == pytest.approx(100 * 3.40 + 50 * 4.80 + 150 * 0.06)
+        # Above 200: 5.10 / 7.70 ...
+        assert energy_charge(250, tariff) == pytest.approx(200 * 5.10 + 50 * 7.70 + 250 * 0.06)
+        # Crossing 200 raises the bill on all units, not just the extra unit.
+        assert energy_charge(201, tariff) - energy_charge(200, tariff) > 150.0
+
+    def test_tamil_nadu_two_month_tiers_in_monthly_units(self, config):
+        tariff = config["sites"]["chennai"]["tariff"]
+        # 80 units/month (160 per 2-month bill): first 100/month free.
+        assert energy_charge(80, tariff) == 0.0
+        # 150 units/month: first 100 free, next 50 at 4.70.
+        assert energy_charge(150, tariff) == pytest.approx(50 * 4.70)
+        # 300 units/month (600 per bill): tier switches to 8.40 / 9.45 ...
+        assert energy_charge(300, tariff) == pytest.approx(150 * 4.70 + 50 * 6.30 + 50 * 8.40)
+
+    def test_unknown_city_raises_instead_of_generic(self, config):
+        with pytest.raises(KeyError) as exc:
+            get_site("atlantis", config)
+        assert "delhi" in str(exc.value)
+        assert "generic" not in config["sites"]
+
+    def test_bangalore_flat_rate(self, config):
+        tariff = config["sites"]["bangalore"]["tariff"]
+        assert energy_charge(250, tariff) == pytest.approx(250 * 5.80)
+        assert blended_tariff(250, tariff) == pytest.approx(5.80)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Self-consumption helper
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestSelfConsumption:
+    def test_zero_load_exports_everything(self, delhi_profile, config):
+        split = self_consumption_split(delhi_profile["hourly"], 6.0, 0.0,
+                                       config["finance"]["load_shape_hourly"])
+        assert len(split) == 12
+        assert (split["self_consumption_kwh"].to_numpy() == 0).all()
+        assert split["export_kwh"].sum() == pytest.approx(split["generation_kwh"].sum(), rel=1e-9)
+        assert (split["self_consumption_ratio"].to_numpy() == 0).all()
+
+    def test_huge_load_self_consumes_everything(self, delhi_profile, config):
+        split = self_consumption_split(delhi_profile["hourly"], 1.0, 100_000.0,
+                                       config["finance"]["load_shape_hourly"])
+        assert split["export_kwh"].sum() == pytest.approx(0.0, abs=1e-6)
+        assert (split["self_consumption_ratio"].to_numpy() > 0.999).all()
+
+    def test_generation_scales_with_system_size(self, delhi_profile, config):
+        a = self_consumption_split(delhi_profile["hourly"], 3.0, 450.0, config["finance"]["load_shape_hourly"])
+        b = self_consumption_split(delhi_profile["hourly"], 6.0, 450.0, config["finance"]["load_shape_hourly"])
+        assert b["generation_kwh"].sum() == pytest.approx(2.0 * a["generation_kwh"].sum())
+        # Bigger system exports a larger fraction of its output.
+        assert (b["export_kwh"].sum() / b["generation_kwh"].sum()) > (a["export_kwh"].sum() / a["generation_kwh"].sum())
+
+    def test_bad_load_shape_rejected(self, delhi_profile):
+        with pytest.raises(ValueError):
+            self_consumption_split(delhi_profile["hourly"], 6.0, 450.0, [1, 2, 3])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Financial projection engine
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestProjection:
+    def test_contract_keys(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        assert {"input", "subsidy", "result", "monthly_cashflow"} <= set(out)
+        assert {"system_kwp", "install_cost_rs", "city", "site", "monthly_usage_kwh",
+                "net_metering_pct", "tariff_escalation", "discount_rate", "horizon_years",
+                "degradation_rate", "annual_om_rs", "om_escalation",
+                "inverter_replacement_year", "inverter_replacement_cost_rs"} <= set(out["input"])
+        assert {"payback_month", "payback_years", "payback_readable", "payback_discounted_years",
+                "net_profit_horizon_rs", "npv_rs", "irr_annual_pct", "horizon_years",
+                "total_kwh", "self_consumed_kwh", "exported_kwh", "co2_saved_tonnes",
+                "specific_yield_kwh_per_kwp", "tariff_basis"} <= set(out["result"])
+        assert {"pm_surya_ghar_rs", "net_investment_rs"} <= set(out["subsidy"])
+        assert {"city", "name", "lat", "lon", "discom"} <= set(out["input"]["site"])
+        row = out["monthly_cashflow"][0]
+        assert {"month_idx", "year", "month", "kwh_generated", "self_consumed_kwh",
+                "exported_kwh", "grid_savings_rs", "export_credit_rs", "om_cost_rs",
+                "replacement_cost_rs", "net_monthly_rs", "cumulative_rs"} <= set(row)
+
+    def test_25_year_horizon_is_300_monthly_rows(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = out["monthly_cashflow"]
+        assert len(rows) == 25 * 12 == 300
+        assert [r["month_idx"] for r in rows] == list(range(1, 301))
+        assert [r["year"] for r in rows[::12]] == list(range(1, 26))
+        assert [r["month"] for r in rows[:12]] == list(range(1, 13))
+        assert out["result"]["horizon_years"] == 25
+
+    def test_subsidy_and_net_investment(self, config, delhi_profile):
+        out = _run(config, delhi_profile, kwp=6.0, cost=270_000)
+        assert out["subsidy"]["pm_surya_ghar_rs"] == 105_000
+        assert out["subsidy"]["net_investment_rs"] == 165_000
+        # Subsidy larger than cost must not create a negative investment.
+        cheap = _run(config, delhi_profile, kwp=1.0, cost=10_000)
+        assert cheap["subsidy"]["net_investment_rs"] == 0.0
+
+    def test_generation_scales_with_system_kwp(self, config, delhi_profile):
+        # The core old bug: 3 kWp and 6 kWp returned identical kWh.
+        a = _run(config, delhi_profile, kwp=3.0, cost=135_000)
+        b = _run(config, delhi_profile, kwp=6.0, cost=270_000)
+        assert a["result"]["total_kwh"] > 0
+        ratio = a["result"]["total_kwh"] / b["result"]["total_kwh"]
+        assert ratio == pytest.approx(0.5, rel=0.005), f"3 kWp / 6 kWp = {ratio}"
+        assert b["result"]["total_kwh"] == pytest.approx(2.0 * a["result"]["total_kwh"], rel=0.005)
+        assert b["result"]["self_consumed_kwh"] > a["result"]["self_consumed_kwh"]
+        assert b["result"]["exported_kwh"] > a["result"]["exported_kwh"]
+
+    def test_city_profile_changes_generation(self, config, synthetic_sites):
+        p_delhi = load_site_profile("delhi")
+        p_chennai = load_site_profile("chennai")
+        a = _run(config, p_delhi, city="delhi")
+        b = _run(config, p_chennai, city="chennai")
+        assert a["input"]["site"]["name"] == "New Delhi"
+        assert b["input"]["site"]["name"] == "Chennai"
+        rel = abs(a["result"]["total_kwh"] - b["result"]["total_kwh"]) / a["result"]["total_kwh"]
+        assert rel > 0.05, "Changing city must change the generation profile, not just the tariff"
+        assert a["result"]["specific_yield_kwh_per_kwp"] != b["result"]["specific_yield_kwh_per_kwp"]
+
+    def test_degradation_reduces_year10_below_year1(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        yr1 = rows[rows["year"] == 1]["kwh_generated"].sum()
+        yr10 = rows[rows["year"] == 10]["kwh_generated"].sum()
+        yr25 = rows[rows["year"] == 25]["kwh_generated"].sum()
+        assert yr10 < yr1
+        assert yr25 < yr10
+        assert yr10 / yr1 == pytest.approx(0.995 ** 9, rel=0.002)
+        assert yr25 / yr1 == pytest.approx(0.995 ** 24, rel=0.002)
+        assert out["input"]["degradation_rate"] == 0.005
+
+    def test_degradation_rate_is_configurable(self, config, delhi_profile):
+        out = _run(config, delhi_profile, degradation_rate=0.02)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        yr1 = rows[rows["year"] == 1]["kwh_generated"].sum()
+        yr10 = rows[rows["year"] == 10]["kwh_generated"].sum()
+        assert yr10 / yr1 == pytest.approx(0.98 ** 9, rel=0.002)
+
+    def test_monthly_energy_balance(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        # Every generated kWh is either self-consumed or exported.
+        assert np.allclose(rows["kwh_generated"], rows["self_consumed_kwh"] + rows["exported_kwh"], atol=0.05)
+        assert (rows["self_consumed_kwh"] >= 0).all()
+        assert (rows["exported_kwh"] >= 0).all()
+        # Export credited at 80% of blended tariff by default, never at zero here.
+        assert (rows["export_credit_rs"] > 0).all()
+        # Monthly net = savings + export - O&M - replacement.
+        recomputed = (rows["grid_savings_rs"] + rows["export_credit_rs"]
+                      - rows["om_cost_rs"] - rows["replacement_cost_rs"])
+        assert np.allclose(rows["net_monthly_rs"], recomputed, atol=0.05)
+        assert np.allclose(rows["cumulative_rs"], rows["net_monthly_rs"].cumsum(), atol=0.1)
+
+    def test_grid_savings_never_exceed_original_bill(self, config, delhi_profile):
+        out = _run(config, delhi_profile, usage=100.0, kwp=10.0)
+        tariff = config["sites"]["delhi"]["tariff"]
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        # Bill grows with tariff escalation, so compare each month to that year's bill.
+        for row in rows.itertuples():
+            bill = energy_charge(100.0, tariff, multiplier=row.tariff_multiplier)
+            assert 0.0 <= row.grid_savings_rs <= bill + 0.05
+        # Year-1 savings cannot exceed the year-1 bill, and with 10 kWp against
+        # a 100 kWh/month load they should be substantial.
+        year1_bill = energy_charge(100.0, tariff)
+        year1_savings = rows[rows["year"] == 1]["grid_savings_rs"].sum()
+        assert 0 < year1_savings <= 12 * year1_bill + 0.1
+        assert year1_savings > 0.4 * 12 * year1_bill
+
+    def test_om_and_inverter_replacement(self, config, delhi_profile):
+        out = _run(config, delhi_profile, kwp=6.0)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        # Year-1 O&M: 750 Rs/kWp/yr * 6 kWp / 12 = 375 Rs/month.
+        assert rows.loc[0, "om_cost_rs"] == pytest.approx(375.0)
+        # O&M escalates at 5%/yr.
+        assert rows.loc[12, "om_cost_rs"] == pytest.approx(375.0 * 1.05, abs=0.01)
+        # Inverter replacement is a single one-off charge in year 12, month 1.
+        repl = rows[rows["replacement_cost_rs"] > 0]
+        assert len(repl) == 1
+        assert int(repl.iloc[0]["year"]) == 12 and int(repl.iloc[0]["month"]) == 1
+        assert repl.iloc[0]["replacement_cost_rs"] == pytest.approx(8000.0 * 6.0)
+        # The replacement makes that month's net cash flow negative and dips the cumulative curve.
+        assert repl.iloc[0]["net_monthly_rs"] < 0
+        cum = rows["cumulative_rs"].to_numpy()
+        assert (np.diff(cum) < 0).any(), "Cumulative cash flow must dip when the inverter is replaced"
+
+    def test_inverter_replacement_can_be_disabled(self, config, delhi_profile):
+        out = _run(config, delhi_profile, inverter_replacement_year=None)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert (rows["replacement_cost_rs"] == 0).all()
+        assert out["input"]["inverter_replacement_year"] is None
+        assert out["input"]["inverter_replacement_cost_rs"] == 0.0
+
+    def test_payback_is_first_month_cumulative_covers_net_cost(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        net_cost = out["subsidy"]["net_investment_rs"]
+        payback = out["result"]["payback_month"]
+        assert payback is not None and 1 <= payback <= 300
+        assert rows.loc[payback - 1, "cumulative_rs"] >= net_cost
+        if payback > 1:
+            assert rows.loc[payback - 2, "cumulative_rs"] < net_cost
+        assert out["result"]["payback_years"] == round(payback / 12.0, 2)
+        assert "year" in out["result"]["payback_readable"]
+
+    def test_npv_matches_discounted_cashflows(self, config, delhi_profile):
+        out = _run(config, delhi_profile, discount_rate=0.08)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        r_m = (1.08) ** (1 / 12) - 1
+        cfs = [-out["subsidy"]["net_investment_rs"]] + rows["net_monthly_rs"].tolist()
+        expected = sum(cf / (1 + r_m) ** t for t, cf in enumerate(cfs))
+        assert out["result"]["npv_rs"] == pytest.approx(expected, abs=10.0)
+        # Zero discount rate => NPV is simply cumulative net cash flow minus net cost.
+        flat = _run(config, delhi_profile, discount_rate=0.0)
+        assert flat["result"]["npv_rs"] == pytest.approx(flat["result"]["net_profit_horizon_rs"], abs=2.0)
+
+    def test_irr_matches_reported_cashflows(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = out["monthly_cashflow"]
+        cfs = [-out["subsidy"]["net_investment_rs"]] + [r["net_monthly_rs"] for r in rows]
+        monthly = _compute_irr(cfs)
+        assert monthly is not None
+        expected = ((1 + monthly) ** 12 - 1) * 100
+        assert out["result"]["irr_annual_pct"] == pytest.approx(expected, abs=0.02)
+        assert 0 < out["result"]["irr_annual_pct"] < 100
+
+    def test_net_profit_equals_cumulative_minus_investment(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        rows = out["monthly_cashflow"]
+        assert out["result"]["net_profit_horizon_rs"] == pytest.approx(
+            rows[-1]["cumulative_rs"] - out["subsidy"]["net_investment_rs"], abs=1.0)
+        assert out["result"]["total_kwh"] == pytest.approx(
+            sum(r["kwh_generated"] for r in rows), abs=1.0)
+        assert out["result"]["self_consumed_kwh"] + out["result"]["exported_kwh"] == pytest.approx(
+            out["result"]["total_kwh"], abs=0.5)
+        assert out["result"]["co2_saved_tonnes"] == pytest.approx(
+            out["result"]["total_kwh"] * 0.82 / 1000, abs=0.02)
+
+    def test_zero_usage_is_allowed_and_exports_everything(self, config, delhi_profile):
+        out = _run(config, delhi_profile, usage=0.0)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert out["result"]["self_consumed_kwh"] == 0.0
+        assert out["result"]["exported_kwh"] == pytest.approx(out["result"]["total_kwh"], abs=0.5)
+        assert (rows["grid_savings_rs"] == 0).all()
+        assert (rows["export_credit_rs"] > 0).all()
+        assert out["result"]["irr_annual_pct"] is not None
+
+    def test_unrecoverable_project_has_no_irr_or_payback(self, config, delhi_profile):
+        out = _run(config, delhi_profile, usage=0.0, net_metering_pct=0.0, cost=10_000_000)
+        res = out["result"]
+        assert res["payback_month"] is None
+        assert res["payback_years"] is None
+        assert res["payback_readable"] == "Not recovered within the horizon"
+        assert res["payback_discounted_years"] is None
+        assert res["irr_annual_pct"] is None
+        assert res["npv_rs"] < 0
+        assert res["net_profit_horizon_rs"] < 0
+
+    def test_higher_tariff_escalation_improves_returns(self, config, delhi_profile):
+        low = _run(config, delhi_profile, tariff_escalation=0.0)
+        high = _run(config, delhi_profile, tariff_escalation=0.06)
+        assert high["result"]["npv_rs"] > low["result"]["npv_rs"]
+        assert high["result"]["payback_month"] <= low["result"]["payback_month"]
+
+    def test_more_net_metering_improves_exports(self, config, delhi_profile):
+        none = _run(config, delhi_profile, net_metering_pct=0.0)
+        full = _run(config, delhi_profile, net_metering_pct=1.0)
+        assert none["result"]["total_kwh"] == full["result"]["total_kwh"]
+        assert full["result"]["npv_rs"] > none["result"]["npv_rs"]
+
+    def test_horizon_respected(self, config, delhi_profile):
+        out = _run(config, delhi_profile, horizon_years=10)
+        assert len(out["monthly_cashflow"]) == 120
+        assert out["result"]["horizon_years"] == 10
+        # No inverter replacement inside a 10-year horizon.
+        assert sum(r["replacement_cost_rs"] for r in out["monthly_cashflow"]) == 0
+
+    def test_profile_without_hourly_uses_energy_balance_fallback(self, config, delhi_profile):
+        kwargs = dict(
+            config=config, city="delhi", system_kwp=6.0, install_cost_rs=270_000,
+            monthly_usage_kwh=450.0, monthly_profile=delhi_profile["monthly"],
+            hourly_kwh_per_kwp=None,
+        )
+        out = project_system(**kwargs)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert len(rows) == 300
+        assert np.allclose(rows["kwh_generated"], rows["self_consumed_kwh"] + rows["exported_kwh"], atol=0.05)
+
+    @pytest.mark.parametrize("field,value", [
+        ("system_kwp", 0), ("system_kwp", -6), ("system_kwp", "6"), ("system_kwp", None),
+        ("system_kwp", True), ("system_kwp", 101), ("system_kwp", float("nan")),
+        ("system_kwp", float("inf")),
+        ("install_cost_rs", 0), ("install_cost_rs", -1), ("install_cost_rs", "270000"),
+        ("install_cost_rs", float("nan")),
+        ("monthly_usage_kwh", -1), ("monthly_usage_kwh", "450"), ("monthly_usage_kwh", float("inf")),
+        ("tariff_escalation", 2.0), ("tariff_escalation", 0.3), ("tariff_escalation", -0.01),
+        ("discount_rate", 0.5), ("discount_rate", -0.01),
+        ("net_metering_pct", 1.5), ("net_metering_pct", -0.1),
+        ("degradation_rate", 0.1), ("degradation_rate", -0.01),
+        ("om_escalation", 0.5), ("annual_om_rs", -1),
+        ("horizon_years", 0), ("horizon_years", 31), ("horizon_years", 12.5),
+        ("horizon_years", "25"), ("horizon_years", True),
+        ("inverter_replacement_year", 0), ("inverter_replacement_year", 31),
+        ("inverter_replacement_year", 12.5),
+        ("inverter_replacement_cost_rs", -1), ("inverter_replacement_cost_rs", "8000"),
+    ])
+    def test_invalid_inputs_raise_value_error(self, config, delhi_profile, field, value):
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, **{field: value})
+
+    def test_missing_or_bad_profile_raises(self, config, delhi_profile):
+        with pytest.raises(KeyError):
+            _run(config, delhi_profile, city="atlantis")
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, monthly_profile=[{"month": 1, "kwh_per_kwp": 10.0}])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 2 helpers (inverter sizing, horizon profile)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestStage2Helpers:
+    def test_inverter_auto_selection_sizes_dc_ac_ratio(self):
+        import pvlib
+        from stage2_simulate_pv import select_inverter
+        name = select_inverter(6.0, target_ratio=1.2, vac=240.0)
+        db = pvlib.pvsystem.retrieve_sam("CECInverter")
+        assert name in db.columns
+        ratio = 6.0 * 1000.0 / float(db[name]["Paco"])
+        assert 1.0 <= ratio <= 1.35, f"DC/AC ratio {ratio} for {name}"
+
+    def test_horizon_profile_interpolates_by_azimuth(self):
+        from stage2_simulate_pv import horizon_elevation
+        cfg = {"profile": [(0, 5.0), (180, 10.0), (360, 5.0)]}
+        vals = horizon_elevation(np.array([0.0, 90.0, 180.0, 270.0]), cfg)
+        assert vals == pytest.approx([5.0, 7.5, 10.0, 7.5], abs=1e-6)
+        flat = horizon_elevation(np.array([0.0, 180.0]), {"elevation_deg": 3.0})
+        assert flat == pytest.approx([3.0, 3.0])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# API
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestAPI:
+    def test_health_ok_with_default_profile(self, client):
+        r = client.get("/api/v1/health")
+        assert r.status_code == 200
+        data = r.get_json()
+        assert data["status"] == "ok"
+        assert data["default_city"] == "delhi"
+        assert "delhi" in data["profiles_ready"]
+        assert data["profiles_missing"] == []
+        assert client.get("/health").get_json()["status"] == "ok"
+
+    def test_sites_lists_configured_cities_and_tariff_basis(self, client):
+        r = client.get("/api/v1/sites")
+        assert r.status_code == 200
+        data = r.get_json()
+        cities = {s["city"] for s in data["sites"]}
+        assert EXPECTED_CITIES <= cities
+        assert "generic" not in cities
+        assert len(cities) == 12
+        for site in data["sites"]:
+            assert site["profile_ready"] is True
+            assert site["tariff"]["source"]
+            assert site["tariff"]["effective_from"]
+            assert 8.0 <= site["lat"] <= 35.0 and 68.0 <= site["lon"] <= 90.0
+        assert "subsidy_slabs" in data
+        assert data["defaults"]["horizon_years"] == 25
+        # Alias returns the same document.
+        assert client.get("/tariffs").get_json()["sites"] == data["sites"]
+
+    def test_root_is_json_for_api_clients(self, client):
+        r = client.get("/")
+        assert r.status_code == 200
+        assert r.mimetype == "application/json"
+        data = r.get_json()
+        assert "endpoints" in data
+        assert "POST /api/v1/roi-report" in data["endpoints"]
+        assert data["forecast_ready"] is True
+        assert "generic" not in data["sites"]
+
+    def test_root_is_a_real_dashboard_for_browsers(self, client):
+        r = client.get("/", headers={"Accept": "text/html,application/xhtml+xml"})
+        assert r.status_code == 200
+        assert r.mimetype == "text/html"
+        html = r.get_data(as_text=True)
+        # Old page had no form at all; these must exist.
+        assert "<form" in html
+        assert "<select" in html and 'id="city"' in html
+        assert 'id="system_kwp"' in html and 'id="install_cost_rs"' in html
+        assert 'id="monthly_usage_kwh"' in html
+        assert 'fetch("/api/v1/roi-report"' in html
+        assert "New Delhi" in html and "Chennai" in html
+        assert "<script" in html
+
+    def test_valid_request_contract(self, client, valid_payload):
+        r = client.post("/api/v1/roi-report", json=valid_payload)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        data = r.get_json()
+        assert {"input", "subsidy", "result", "monthly_cashflow"} <= set(data)
+        assert len(data["monthly_cashflow"]) == 25 * 12
+        assert data["subsidy"]["pm_surya_ghar_rs"] == 105_000
+        assert data["subsidy"]["net_investment_rs"] == 165_000
+        assert data["input"]["city"] == "delhi"
+        assert data["input"]["site"]["name"] == "New Delhi"
+        res = data["result"]
+        assert res["horizon_years"] == 25
+        assert res["payback_month"] is not None
+        assert res["payback_readable"] != "Not recovered within the horizon"
+        assert res["net_profit_horizon_rs"] > 0
+        assert res["irr_annual_pct"] is not None
+        assert res["co2_saved_tonnes"] > 0
+        assert res["tariff_basis"]["discom"]
+        # Legacy alias accepts the same payload.
+        alias = client.post("/roi-report", json=valid_payload)
+        assert alias.status_code == 200
+        assert alias.get_json()["result"]["total_kwh"] == res["total_kwh"]
+
+    def test_api_generation_scales_with_kwp(self, client, valid_payload):
+        small = client.post("/api/v1/roi-report", json={**valid_payload, "system_kwp": 3.0,
+                                                         "install_cost_rs": 135_000})
+        big = client.post("/api/v1/roi-report", json={**valid_payload, "system_kwp": 6.0})
+        assert small.status_code == 200 and big.status_code == 200
+        a = small.get_json()["result"]["total_kwh"]
+        b = big.get_json()["result"]["total_kwh"]
+        assert a > 0 and a / b == pytest.approx(0.5, rel=0.005)
+        assert small.get_json()["subsidy"]["pm_surya_ghar_rs"] == 78_000
+        assert big.get_json()["subsidy"]["pm_surya_ghar_rs"] == 105_000
+
+    def test_api_city_changes_generation_profile(self, client, valid_payload):
+        delhi = client.post("/api/v1/roi-report", json={**valid_payload, "city": "delhi"}).get_json()
+        chennai = client.post("/api/v1/roi-report", json={**valid_payload, "city": "Chennai "}).get_json()
+        assert chennai["input"]["city"] == "chennai"
+        assert chennai["input"]["site"]["name"] == "Chennai"
+        rel = abs(delhi["result"]["total_kwh"] - chennai["result"]["total_kwh"]) / delhi["result"]["total_kwh"]
+        assert rel > 0.05
+
+    def test_api_matches_engine(self, client, valid_payload, config, delhi_profile):
+        api = client.post("/api/v1/roi-report", json=valid_payload).get_json()
+        engine = _run(config, delhi_profile)
+        for key in ("total_kwh", "net_profit_horizon_rs", "npv_rs", "irr_annual_pct",
+                    "payback_month"):
+            assert api["result"][key] == engine["result"][key], key
+
+    def test_legacy_415_wrong_content_type(self, client):
+        r = client.post("/api/v1/roi-report", data="not json")
+        assert r.status_code == 415
+        assert "error" in r.get_json()
+
+    def test_malformed_json_returns_400(self, client):
+        r = client.post("/api/v1/roi-report", data="{not valid json",
+                       content_type="application/json")
+        assert r.status_code == 400
+        assert "error" in r.get_json()
+
+    @pytest.mark.parametrize("payload_patch,field", [
+        ({"system_kwp": None}, "system_kwp"),
+        ({"system_kwp": 0}, "system_kwp"),
+        ({"system_kwp": -6}, "system_kwp"),
+        ({"system_kwp": "6"}, "system_kwp"),
+        ({"system_kwp": True}, "system_kwp"),
+        ({"system_kwp": 100.1}, "system_kwp"),
+        ({"install_cost_rs": 0}, "install_cost_rs"),
+        ({"install_cost_rs": -5}, "install_cost_rs"),
+        ({"install_cost_rs": "270000"}, "install_cost_rs"),
+        ({"install_cost_rs": None}, "install_cost_rs"),
+        ({"monthly_usage_kwh": -1}, "monthly_usage_kwh"),
+        ({"monthly_usage_kwh": "450"}, "monthly_usage_kwh"),
+        ({"monthly_usage_kwh": None}, "monthly_usage_kwh"),
+        ({"city": "atlantis"}, "city"),
+        ({"city": "generic"}, "city"),
+        ({"city": ""}, "city"),
+        ({"city": 123}, "city"),
+        ({"city": None}, "city"),
+        ({"tariff_escalation": 2.0}, "tariff_escalation"),
+        ({"tariff_escalation": -0.1}, "tariff_escalation"),
+        ({"tariff_escalation": "5%"}, "tariff_escalation"),
+        ({"discount_rate": 0.31}, "discount_rate"),
+        ({"net_metering_pct": 1.2}, "net_metering_pct"),
+        ({"horizon_years": 0}, "horizon_years"),
+        ({"horizon_years": 31}, "horizon_years"),
+        ({"horizon_years": 12.5}, "horizon_years"),
+        ({"horizon_years": "25"}, "horizon_years"),
+        ({"degradation_rate": 0.2}, "degradation_rate"),
+        ({"annual_om_rs": -1}, "annual_om_rs"),
+        ({"om_escalation": 0.9}, "om_escalation"),
+        ({"inverter_replacement_year": 0}, "inverter_replacement_year"),
+        ({"inverter_replacement_cost_rs": -100}, "inverter_replacement_cost_rs"),
+        ({"unexpected_field": 1}, "unexpected_field"),
+    ])
+    def test_invalid_payloads_return_422_with_field_errors(self, client, valid_payload, payload_patch, field):
+        r = client.post("/api/v1/roi-report", json={**valid_payload, **payload_patch})
+        assert r.status_code == 422, f"{payload_patch} -> {r.status_code} {r.get_data(as_text=True)}"
+        data = r.get_json()
+        assert data["error"] == "Validation failed"
+        assert isinstance(data["fields"], list) and data["fields"]
+        assert field in {f["field"] for f in data["fields"]}
+        assert "monthly_cashflow" not in data
+
+    @pytest.mark.parametrize("missing", ["system_kwp", "install_cost_rs", "monthly_usage_kwh", "city"])
+    def test_missing_required_field_returns_422(self, client, valid_payload, missing):
+        payload = {k: v for k, v in valid_payload.items() if k != missing}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 422
+        data = r.get_json()
+        assert missing in {f["field"] for f in data["fields"]}
+
+    def test_non_object_body_returns_422(self, client):
+        r = client.post("/api/v1/roi-report", json=[1, 2, 3])
+        assert r.status_code == 422
+        assert r.get_json()["fields"][0]["field"] == "body"
+
+    def test_multiple_errors_are_all_reported(self, client, valid_payload):
+        payload = {**valid_payload, "system_kwp": -1, "city": "atlantis",
+                   "tariff_escalation": 5, "monthly_usage_kwh": -10}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 422
+        fields = {f["field"] for f in r.get_json()["fields"]}
+        assert {"system_kwp", "city", "tariff_escalation", "monthly_usage_kwh"} <= fields
+
+    def test_optional_fields_accepted_and_applied(self, client, valid_payload):
+        payload = {**valid_payload, "horizon_years": 10, "discount_rate": 0.09,
+                   "tariff_escalation": 0.0, "net_metering_pct": 0.5,
+                   "annual_om_rs": 6000, "degradation_rate": 0.01,
+                   "om_escalation": 0.03, "inverter_replacement_year": None}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        data = r.get_json()
+        assert len(data["monthly_cashflow"]) == 120
+        inp = data["input"]
+        assert inp["horizon_years"] == 10
+        assert inp["discount_rate"] == 0.09
+        assert inp["tariff_escalation"] == 0.0
+        assert inp["net_metering_pct"] == 0.5
+        assert inp["annual_om_rs"] == 6000
+        assert inp["degradation_rate"] == 0.01
+        assert inp["om_escalation"] == 0.03
+        assert inp["inverter_replacement_year"] is None
+        assert sum(r["replacement_cost_rs"] for r in data["monthly_cashflow"]) == 0
+        assert all(r["om_cost_rs"] == 500.0 for r in data["monthly_cashflow"][:12])
+
+    def test_missing_profile_returns_503(self, client, valid_payload, tmp_path, monkeypatch):
+        monkeypatch.setenv("SOLAR_SITES_DIR", str(tmp_path / "empty_sites"))
+        r = client.post("/api/v1/roi-report", json=valid_payload)
+        assert r.status_code == 503
+        data = r.get_json()
+        assert "profile" in data["error"].lower()
+        assert "monthly_cashflow" not in data
+        h = client.get("/api/v1/health")
+        assert h.status_code == 503
+        assert h.get_json()["status"] == "degraded"
+        assert client.get("/").get_json()["forecast_ready"] is False
+
+    def test_internal_error_does_not_leak_details(self, client, valid_payload, app_module, monkeypatch):
+        def boom(**kwargs):
+            raise RuntimeError("secret-database-password-123")
+        monkeypatch.setattr(app_module, "project_system", boom)
+        r = client.post("/api/v1/roi-report", json=valid_payload)
+        assert r.status_code == 500
+        body = r.get_data(as_text=True)
+        assert "secret-database-password" not in body
+        data = r.get_json()
+        assert "detail" not in data
+        assert data["error"] == "Internal ROI calculation error"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Real generated artifacts (integration; skips if pipeline not run)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestRealArtifacts:
+    def test_processed_data_comes_from_the_configured_location(self, config):
+        raw_meta_path = RAW_DIR / "delhi_meta.json"
+        raw_csv = RAW_DIR / "delhi_hourly.csv"
+        proc_csv = PROCESSED_DIR / "delhi_hourly.csv"
+        sim_meta_path = PROCESSED_DIR / "delhi_sim_meta.json"
+        legacy = PROCESSED_DIR / "weather_and_simulated_hourly_power.csv"
+
+        if not raw_meta_path.exists():
+            if legacy.exists() or proc_csv.exists():
+                pytest.fail("Legacy processed data exists without traceable raw weather metadata; "
+                            "it was simulated for the wrong location (45N) and must be regenerated/deleted.")
+            pytest.skip("Stage 1 has not been run for Delhi")
+        assert raw_csv.exists() and proc_csv.exists() and sim_meta_path.exists()
+
+        site = config["sites"]["delhi"]
+        raw_meta = json.loads(raw_meta_path.read_text(encoding="utf-8"))
+        sim_meta = json.loads(sim_meta_path.read_text(encoding="utf-8"))
+        # Raw and simulated metadata must both point at the Delhi site.
+        for meta in (raw_meta, sim_meta):
+            assert abs(meta["lat"] - site["lat"]) < 1e-4
+            assert abs(meta["lon"] - site["lon"]) < 1e-4
+            assert meta["tz"] == site["tz"]
+        assert raw_meta["rows"] == raw_meta["expected_rows"] or raw_meta["completeness"] >= 0.99
+        assert abs(raw_meta["completeness"] - 1.0) < 0.01
+
+        raw = pd.read_csv(raw_csv, index_col="Timestamp", parse_dates=True)
+        proc = pd.read_csv(proc_csv, index_col="Timestamp", parse_dates=True)
+        # Raw is UTC; processed is site-local (Asia/Kolkata, +05:30). CSV
+        # round-trips the offset rather than the IANA name, so check the offset.
+        assert raw.index.tz is not None and str(raw.index.tz) == "UTC"
+        assert proc.index.tz is not None
+        assert proc.index[0].utcoffset() == pd.Timedelta(hours=5, minutes=30)
+        assert proc.index[0] == raw.index[0]  # same instant, different wall clock
+
+        # 2016-2025 inclusive: 10 years + leap days in 2016, 2020 and 2024.
+        expected_hours = (pd.Timestamp("2026-01-01", tz="UTC") - pd.Timestamp("2016-01-01", tz="UTC")).total_seconds() / 3600
+        assert expected_hours == 87_672
+        assert len(raw) == pytest.approx(expected_hours, rel=0.0, abs=1), "2016-2025 UTC must be complete (incl. leap days)"
+        assert raw.index.min() == pd.Timestamp("2016-01-01 00:00", tz="UTC")
+        assert raw.index.max() == pd.Timestamp("2025-12-31 23:00", tz="UTC")
+        assert len(proc) == len(raw)
+
+        # The processed weather columns must be the same weather, just timezone-shifted.
+        raw_utc = raw.tz_convert("UTC")
+        proc_utc = proc.tz_convert("UTC")
+        common = raw_utc.index.intersection(proc_utc.index)
+        assert len(common) >= 0.99 * len(raw)
+        diff = (raw_utc.loc[common, "ALLSKY_SFC_SW_DWN"] - proc_utc.loc[common, "ALLSKY_SFC_SW_DWN"]).abs()
+        assert diff.mean() < 1.0, f"processed GHI differs from raw Delhi GHI by {diff.mean():.1f} W/m2"
+        for col in ("simulated_ac_power_W", "shading_factor", "ac_power_shaded_W", "system_kwp"):
+            assert col in proc.columns
+        assert (proc["ac_power_shaded_W"] <= proc["simulated_ac_power_W"] + 1e-6).all()
+        assert not legacy.exists(), "legacy wrong-location processed file should be removed"
+
+    def test_all_configured_cities_have_profiles(self, config):
+        if not SITES_DIR.exists() or not list(SITES_DIR.glob("*.json")):
+            pytest.skip("Stage 4 profiles not generated yet")
+        for city in config["sites"]:
+            assert (SITES_DIR / f"{city}.json").exists(), f"Missing Stage 4 profile for {city}"
+            assert (SITES_DIR / f"{city}_hourly_1kwp.csv.gz").exists(), f"Missing hourly profile for {city}"
+
+    def test_profiles_are_complete_and_monotonic(self, config):
+        if not SITES_DIR.exists() or not list(SITES_DIR.glob("*.json")):
+            pytest.skip("Stage 4 profiles not generated yet")
+        for city in config["sites"]:
+            path = SITES_DIR / f"{city}.json"
+            if not path.exists():
+                continue
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            prof = pd.DataFrame(meta["monthly_profile"])
+            assert len(prof) == 12, city
+            assert list(prof["month"].astype(int)) == list(range(1, 13)), city
+            assert (prof["kwh_per_kwp"] > 0).all(), city
+            assert (prof["p50_kwh_per_kwp"] <= prof["p90_kwh_per_kwp"]).all(), city
+            assert meta["p50_annual_kwh_per_kwp"] <= meta["p90_annual_kwh_per_kwp"], city
+            assert abs(prof["kwh_per_kwp"].sum() - meta["annual_kwh_per_kwp"]) < 3.0, city
+            assert meta["lat"] == pytest.approx(config["sites"][city]["lat"])
+            assert meta["lon"] == pytest.approx(config["sites"][city]["lon"])
+            hourly = pd.read_csv(SITES_DIR / meta["hourly_profile_file"])
+            assert len(hourly) in (8760, 8784), (city, len(hourly))
+            assert hourly["kwh_per_kwp"].sum() == pytest.approx(meta["annual_kwh_per_kwp"], rel=0.03), city
+            assert (hourly["kwh_per_kwp"] >= 0).all()
+
+    def test_delhi_specific_yield_is_realistic(self):
+        path = SITES_DIR / "delhi.json"
+        if not path.exists():
+            pytest.skip("Delhi profile not generated yet")
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        yield_kwh_per_kwp = meta["annual_kwh_per_kwp"]
+        # Old wrong-location data was not Delhi; honest Delhi yield should sit here.
+        assert 1_300 <= yield_kwh_per_kwp <= 1_750, f"Delhi yield {yield_kwh_per_kwp} kWh/kWp/yr out of range"
+        by_year = meta["by_year_kwh_per_kwp"]
+        assert len(by_year) == 10 and set(by_year) == {str(y) for y in range(2016, 2026)}
+        # Monsoon months (Jul/Aug) must generate less than pre-monsoon (Mar/Apr/May).
+        prof = {int(r["month"]): r["kwh_per_kwp"] for r in meta["monthly_profile"]}
+        assert prof[7] < prof[3] and prof[8] < prof[4]
+        assert prof[12] < prof[3]
+
+    def test_real_cities_generate_different_energy_and_scale_with_kwp(self, config):
+        if not (SITES_DIR / "delhi.json").exists():
+            pytest.skip("Stage 4 profiles not generated yet")
+        delhi = load_site_profile("delhi")
+        ahmedabad = load_site_profile("ahmedabad")
+        a3 = _run(config, delhi, city="delhi", kwp=3.0, cost=135_000)
+        a6 = _run(config, delhi, city="delhi", kwp=6.0)
+        b6 = _run(config, ahmedabad, city="ahmedabad", kwp=6.0)
+        assert a3["result"]["total_kwh"] / a6["result"]["total_kwh"] == pytest.approx(0.5, rel=0.005)
+        rel = abs(a6["result"]["total_kwh"] - b6["result"]["total_kwh"]) / a6["result"]["total_kwh"]
+        assert rel > 0.05, f"Delhi vs Ahmedabad generation differs by only {rel * 100:.1f}%"
+        # Ahmedabad (23N, high-irradiance Gujarat) should out-yield Delhi per kWp.
+        assert ahmedabad["meta"]["annual_kwh_per_kwp"] > delhi["meta"]["annual_kwh_per_kwp"]
+
+    def test_delhi_real_project_is_plausible(self, config):
+        if not (SITES_DIR / "delhi.json").exists():
+            pytest.skip("Delhi profile not generated yet")
+        profile = load_site_profile("delhi")
+        out = _run(config, profile, city="delhi", kwp=6.0, cost=270_000, usage=450.0)
+        res = out["result"]
+        assert res["payback_years"] is not None
+        assert 2.0 <= res["payback_years"] <= 6.0
+        assert 5.0 <= res["irr_annual_pct"] <= 60.0
+        assert res["net_profit_horizon_rs"] > 0
+        assert res["npv_rs"] > 0
+        assert res["self_consumed_kwh"] > 0 and res["exported_kwh"] > 0
+        assert 1_300 <= res["specific_yield_kwh_per_kwp"] <= 1_750

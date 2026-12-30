@@ -1,0 +1,53 @@
+name: Tests
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate docs (OpenAPI + Postman collection)
+        run: |
+          python - <<'PY'
+          import json, pathlib, yaml
+          spec = yaml.safe_load(pathlib.Path("docs/openapi.yaml").read_text(encoding="utf-8"))
+          assert spec["openapi"].startswith("3."), spec.get("openapi")
+          for path in ("/api/v1/health", "/api/v1/sites", "/api/v1/roi-report", "/"):
+              assert path in spec["paths"], f"missing OpenAPI path {path}"
+          assert "RoiRequest" in spec["components"]["schemas"]
+          collection = json.loads(pathlib.Path("docs/solar_roi.postman_collection.json").read_text(encoding="utf-8"))
+          assert collection["info"]["schema"].endswith("v2.1.0/collection.json")
+          print(f"OpenAPI OK ({len(spec['paths'])} paths); Postman collection OK ({len(collection['item'])} folders)")
+          PY
+
+      - name: Byte-compile
+        run: python -m compileall -q app.py solar_common.py stage1_fetch_weather.py stage2_simulate_pv.py stage4_forecast_10yr.py stage56_financial_roi.py tests
+
+      - name: Run tests
+        run: python -m pytest tests/ -q --tb=short
