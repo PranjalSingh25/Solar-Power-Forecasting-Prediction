@@ -104,11 +104,36 @@ class TestConfig:
         fin = config["finance"]
         for key in ("horizon_years", "discount_rate", "tariff_escalation",
                     "om_rs_per_kwp_year", "om_escalation", "net_metering_pct",
-                    "inverter_replacement_year", "load_shape_hourly"):
+                    "inverter_replacement_year", "load_shape_hourly",
+                    "load_profiles", "default_load_profile"):
             assert key in fin, key
         assert len(fin["load_shape_hourly"]) == 24
-        assert fin["load_shape_hourly"].__class__ is list
-        assert sum(fin["load_shape_hourly"]) == pytest.approx(1.0, abs=0.02)
+        assert fin["default_load_profile"] in fin["load_profiles"]
+        for name, shape in fin["load_profiles"].items():
+            assert len(shape) == 24, name
+            assert sum(shape) == pytest.approx(1.0, abs=1e-4), name
+            assert min(shape) >= 0, name
+
+    def test_every_site_has_sourced_export_credit_band(self, config):
+        for key, site in config["sites"].items():
+            ec = site.get("export_credit")
+            assert isinstance(ec, dict), key
+            base = ec["rate_rs_per_kwh"]
+            low = ec["low_rs_per_kwh"]
+            high = ec["high_rs_per_kwh"]
+            assert 0.0 <= low <= base <= high <= 10.0, key
+            assert ec.get("basis"), key
+            # Source and note must make the indicative nature auditable.
+            assert ec.get("source"), key
+            assert ec.get("note"), key
+
+    def test_every_site_has_state_subsidy_block_defaulting_to_zero(self, config):
+        for key, site in config["sites"].items():
+            ss = site.get("state_subsidy")
+            assert isinstance(ss, dict), key
+            assert ss.get("source"), key
+            assert ss.get("fixed_rs", 0.0) >= 0, key
+            assert ss.get("rs_per_kwp", 0.0) >= 0, key
         assert config["system"]["losses_pct"]["soiling"] > 0
         assert sum(config["system"]["losses_pct"].values()) > 5.0
 
@@ -491,6 +516,103 @@ class TestProjection:
         assert none["result"]["total_kwh"] == full["result"]["total_kwh"]
         assert full["result"]["npv_rs"] > none["result"]["npv_rs"]
 
+    def test_export_credit_uses_site_rate_not_blended_tariff(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        export_info = out["result"]["tariff_basis"]["export_credit"]
+        site_rate = config["sites"]["delhi"]["export_credit"]["rate_rs_per_kwh"]
+        assert out["input"]["export_rate_rs_per_kwh"] == pytest.approx(site_rate)
+        assert export_info["rate_rs_per_kwh"] == pytest.approx(site_rate)
+        assert export_info["overridden"] is False
+        assert export_info["basis"]
+        assert export_info["source"]
+        assert export_info["low_rs_per_kwh"] <= export_info["rate_rs_per_kwh"] <= export_info["high_rs_per_kwh"]
+        # Year-1 January export credit equals exported kWh x site rate.
+        row = out["monthly_cashflow"][0]
+        assert row["export_credit_rs"] == pytest.approx(row["exported_kwh"] * site_rate, abs=0.05)
+        # Different cities carry different configured rates.
+        mumbai_rate = config["sites"]["mumbai"]["export_credit"]["rate_rs_per_kwh"]
+        bangalore_rate = config["sites"]["bangalore"]["export_credit"]["rate_rs_per_kwh"]
+        assert len({site_rate, mumbai_rate, bangalore_rate}) >= 2
+
+    def test_export_rate_override_and_zero_eligibility(self, config, delhi_profile):
+        base = _run(config, delhi_profile)
+        low = _run(config, delhi_profile, export_rate_rs_per_kwh=2.0)
+        assert low["input"]["export_rate_rs_per_kwh"] == pytest.approx(2.0)
+        assert low["result"]["tariff_basis"]["export_credit"]["overridden"] is True
+        assert low["result"]["npv_rs"] < base["result"]["npv_rs"]
+        none = _run(config, delhi_profile, net_metering_pct=0.0)
+        assert none["input"]["export_rate_rs_per_kwh"] == 0.0
+        assert sum(r["export_credit_rs"] for r in none["monthly_cashflow"]) == 0
+        high = _run(config, delhi_profile, export_rate_rs_per_kwh=7.0)
+        assert high["result"]["npv_rs"] > base["result"]["npv_rs"]
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, export_rate_rs_per_kwh=-1)
+
+    def test_export_sensitivity_and_tornado_contract(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        sens = out["sensitivity"]
+        assert sens["base_npv_rs"] == out["result"]["npv_rs"]
+        scenarios = sens["export_compensation"]["scenarios"]
+        assert [s["case"] for s in scenarios] == ["low", "base", "high"]
+        rates = [s["export_rate_rs_per_kwh"] for s in scenarios]
+        npvs = [s["npv_rs"] for s in scenarios]
+        assert rates == sorted(rates)
+        assert npvs[0] <= npvs[1] <= npvs[2]
+        assert scenarios[1]["npv_rs"] == out["result"]["npv_rs"]
+        assert scenarios[1]["payback_month"] == out["result"]["payback_month"]
+        tornado = sens["tornado"]
+        assert len(tornado) >= 6
+        swings = [r["npv_swing_rs"] for r in tornado]
+        assert swings == sorted(swings, reverse=True)
+        drivers = {r["driver"] for r in tornado}
+        assert {"export_rate", "tariff_escalation", "discount_rate", "install_cost_rs",
+                "generation", "monthly_usage_kwh"} <= drivers
+        for row in tornado:
+            assert row["npv_swing_rs"] == pytest.approx(abs(row["npv_high_rs"] - row["npv_low_rs"]))
+            assert row["low_label"] and row["high_label"]
+        # Recursive variant calls must not attach sensitivity blocks.
+        no_sens = _run(config, delhi_profile, include_sensitivity=False)
+        assert "sensitivity" not in no_sens
+
+    def test_monthly_usage_profile_changes_usage_and_self_consumption(self, config, delhi_profile):
+        profile = [600, 550, 500, 450, 400, 350, 350, 350, 400, 450, 500, 600]
+        out = _run(config, delhi_profile, monthly_usage_profile_kwh=profile)
+        assert out["input"]["monthly_usage_profile_kwh"] == profile
+        assert out["input"]["annual_usage_kwh"] == pytest.approx(sum(profile))
+        assert out["result"]["self_consumed_kwh"] > out["result"]["self_consumed_kwh"] * 0.0
+        base = _run(config, delhi_profile)
+        assert out["result"]["self_consumed_kwh"] != pytest.approx(base["result"]["self_consumed_kwh"])
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, monthly_usage_profile_kwh=[450] * 11)
+
+    def test_load_profile_and_custom_load_shape_change_self_consumption(self, config, delhi_profile):
+        daytime = _run(config, delhi_profile, load_profile="daytime_heavy")
+        evening = _run(config, delhi_profile, load_profile="evening_heavy")
+        assert daytime["input"]["load_profile"] == "daytime_heavy"
+        assert evening["input"]["load_profile"] == "evening_heavy"
+        # Solar generates during the day, so a daytime-heavy load shape self-consumes more.
+        assert daytime["result"]["self_consumed_kwh"] > evening["result"]["self_consumed_kwh"]
+        shape = [1.0] * 24
+        flat = _run(config, delhi_profile, load_shape_hourly=shape)
+        assert flat["input"]["load_profile"] == "custom"
+        assert flat["input"]["load_shape_hourly"] == pytest.approx([1 / 24] * 24, abs=1e-5)
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, load_profile="does_not_exist")
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, load_shape_hourly=[1.0] * 23)
+
+    def test_state_subsidy_reduces_net_investment(self, config, delhi_profile):
+        base = _run(config, delhi_profile)
+        assert base["subsidy"]["state_subsidy_rs"] == 0.0
+        assert base["subsidy"]["total_subsidy_rs"] == base["subsidy"]["pm_surya_ghar_rs"]
+        with_state = _run(config, delhi_profile, state_subsidy_rs=25_000)
+        assert with_state["subsidy"]["state_subsidy_rs"] == 25_000
+        assert with_state["subsidy"]["total_subsidy_rs"] == base["subsidy"]["pm_surya_ghar_rs"] + 25_000
+        assert with_state["subsidy"]["net_investment_rs"] == base["subsidy"]["net_investment_rs"] - 25_000
+        assert with_state["result"]["npv_rs"] > base["result"]["npv_rs"]
+        with pytest.raises(ValueError):
+            _run(config, delhi_profile, state_subsidy_rs=-100)
+
     def test_horizon_respected(self, config, delhi_profile):
         out = _run(config, delhi_profile, horizon_years=10)
         assert len(out["monthly_cashflow"]) == 120
@@ -589,8 +711,12 @@ class TestAPI:
             assert site["tariff"]["source"]
             assert site["tariff"]["effective_from"]
             assert 8.0 <= site["lat"] <= 35.0 and 68.0 <= site["lon"] <= 90.0
+            assert site["export_credit"]["rate_rs_per_kwh"] > 0
+            assert site["export_credit"]["source"]
+            assert "state_subsidy" in site
         assert "subsidy_slabs" in data
         assert data["defaults"]["horizon_years"] == 25
+        assert data["defaults"]["default_load_profile"] in data["defaults"]["load_profiles"]
         # Alias returns the same document.
         assert client.get("/tariffs").get_json()["sites"] == data["sites"]
 
@@ -617,6 +743,18 @@ class TestAPI:
         assert 'fetch("/api/v1/roi-report"' in html
         assert "New Delhi" in html and "Chennai" in html
         assert "<script" in html
+        # Regression: install cost must allow realistic five/six-figure values.
+        assert 'id="install_cost_rs"' in html
+        assert 'min="1000"' in html and 'step="1000"' in html
+        # Regression: inline SVG favicon avoids a 404 for /favicon.ico.
+        assert 'rel="icon"' in html and "data:image/svg+xml" in html
+        # P2 surfaces: export, sensitivity, comparison and load-shape controls.
+        assert 'id="load_profile"' in html
+        assert 'id="download-csv"' in html and 'id="download-xlsx"' in html
+        assert 'id="export-chart"' in html and 'id="tornado-chart"' in html
+        assert 'fetch("/api/v1/compare"' in html
+        assert 'fetch("/api/v1/roi-export?format="' in html
+        assert 'id="exact_sizing"' in html
 
     def test_valid_request_contract(self, client, valid_payload):
         r = client.post("/api/v1/roi-report", json=valid_payload)
@@ -636,6 +774,8 @@ class TestAPI:
         assert res["irr_annual_pct"] is not None
         assert res["co2_saved_tonnes"] > 0
         assert res["tariff_basis"]["discom"]
+        assert res["tariff_basis"]["export_credit"]["rate_rs_per_kwh"] > 0
+        assert {"export_compensation", "tornado", "base_npv_rs"} <= set(data["sensitivity"])
         # Legacy alias accepts the same payload.
         alias = client.post("/roi-report", json=valid_payload)
         assert alias.status_code == 200
@@ -711,6 +851,20 @@ class TestAPI:
         ({"om_escalation": 0.9}, "om_escalation"),
         ({"inverter_replacement_year": 0}, "inverter_replacement_year"),
         ({"inverter_replacement_cost_rs": -100}, "inverter_replacement_cost_rs"),
+        ({"export_rate_rs_per_kwh": -1}, "export_rate_rs_per_kwh"),
+        ({"export_rate_rs_per_kwh": 21}, "export_rate_rs_per_kwh"),
+        ({"export_rate_rs_per_kwh": "5"}, "export_rate_rs_per_kwh"),
+        ({"state_subsidy_rs": -1}, "state_subsidy_rs"),
+        ({"state_subsidy_rs": "1000"}, "state_subsidy_rs"),
+        ({"load_profile": "unknown"}, "load_profile"),
+        ({"load_profile": 1}, "load_profile"),
+        ({"monthly_usage_profile_kwh": [450] * 11}, "monthly_usage_profile_kwh"),
+        ({"monthly_usage_profile_kwh": [-1] + [450] * 11}, "monthly_usage_profile_kwh"),
+        ({"monthly_usage_profile_kwh": "450"}, "monthly_usage_profile_kwh"),
+        ({"load_shape_hourly": [1] * 23}, "load_shape_hourly"),
+        ({"load_shape_hourly": [0] * 24}, "load_shape_hourly"),
+        ({"load_shape_hourly": [-1] + [1] * 23}, "load_shape_hourly"),
+        ({"exact_sizing": "yes"}, "exact_sizing"),
         ({"unexpected_field": 1}, "unexpected_field"),
     ])
     def test_invalid_payloads_return_422_with_field_errors(self, client, valid_payload, payload_patch, field):
@@ -763,6 +917,126 @@ class TestAPI:
         assert inp["inverter_replacement_year"] is None
         assert sum(r["replacement_cost_rs"] for r in data["monthly_cashflow"]) == 0
         assert all(r["om_cost_rs"] == 500.0 for r in data["monthly_cashflow"][:12])
+
+    def test_load_shape_monthly_profile_export_and_subsidy_fields(self, client, valid_payload):
+        profile = [500, 480, 460, 440, 420, 400, 400, 420, 440, 460, 480, 500]
+        payload = {
+            **valid_payload,
+            "load_profile": "daytime_heavy",
+            "monthly_usage_profile_kwh": profile,
+            "export_rate_rs_per_kwh": 3.25,
+            "state_subsidy_rs": 15_000,
+        }
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        data = r.get_json()
+        inp = data["input"]
+        assert inp["load_profile"] == "daytime_heavy"
+        assert inp["monthly_usage_profile_kwh"] == profile
+        assert inp["annual_usage_kwh"] == pytest.approx(sum(profile), abs=0.2)
+        assert inp["export_rate_rs_per_kwh"] == pytest.approx(3.25)
+        assert data["result"]["tariff_basis"]["export_credit"]["overridden"] is True
+        assert data["subsidy"]["state_subsidy_rs"] == 15_000
+        assert data["subsidy"]["net_investment_rs"] == 270_000 - 105_000 - 15_000
+        # Custom 24-hour shape is normalised and overrides the named preset.
+        shape = [0.0] * 24
+        shape[10] = 1.0
+        r2 = client.post("/api/v1/roi-report", json={**valid_payload, "load_shape_hourly": shape})
+        assert r2.status_code == 200
+        d2 = r2.get_json()
+        assert d2["input"]["load_profile"] == "custom"
+        assert d2["input"]["load_shape_hourly"][10] == pytest.approx(1.0)
+        assert sum(d2["input"]["load_shape_hourly"]) == pytest.approx(1.0)
+
+    def test_compare_endpoint_ranks_two_to_six_systems(self, client, valid_payload):
+        systems = [
+            valid_payload,
+            {**valid_payload, "city": "mumbai"},
+            {**valid_payload, "system_kwp": 8.0, "install_cost_rs": 360_000,
+             "monthly_usage_kwh": 600},
+        ]
+        r = client.post("/api/v1/compare", json={"systems": systems})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        data = r.get_json()
+        assert data["count"] == 3
+        rows = data["comparisons"]
+        assert [row["city"] for row in rows] == ["delhi", "mumbai", "delhi"]
+        assert [row["system_kwp"] for row in rows] == [6.0, 6.0, 8.0]
+        assert rows[0]["label"] == "New Delhi 6 kWp"
+        assert all(row["npv_rs"] is not None and row["payback_readable"] for row in rows)
+        assert set(data["best"]) == {"npv", "irr", "payback", "net_profit"}
+        assert data["best"]["npv"]["index"] == max(range(3), key=lambda i: rows[i]["npv_rs"])
+        assert data["best"]["payback"]["index"] == min(range(3), key=lambda i: rows[i]["payback_month"])
+
+        one = client.post("/api/v1/compare", json={"systems": systems[:1]})
+        assert one.status_code == 422
+        assert any(f["field"] == "systems" for f in one.get_json()["fields"])
+        too_many = client.post("/api/v1/compare", json={"systems": [valid_payload] * 7})
+        assert too_many.status_code == 422
+        unknown = client.post("/api/v1/compare", json={"systems": systems, "extra": True})
+        assert unknown.status_code == 422
+        bad_item = client.post("/api/v1/compare", json={"systems": [valid_payload, {**valid_payload, "city": "atlantis"}]})
+        assert bad_item.status_code == 422
+        assert any(f["field"] == "systems[1].city" for f in bad_item.get_json()["fields"])
+        wrong_type = client.post("/api/v1/compare", data="not json")
+        assert wrong_type.status_code == 415
+
+    def test_roi_export_csv_and_xlsx(self, client, valid_payload):
+        import csv
+        import io
+        import zipfile
+
+        from openpyxl import load_workbook
+
+        r = client.post("/api/v1/roi-export?format=csv", json=valid_payload)
+        assert r.status_code == 200
+        assert r.mimetype == "text/csv"
+        assert r.headers["X-Export-Filename"].endswith(".csv")
+        rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+        assert len(rows) == 300
+        assert {"month_idx", "kwh_generated", "exported_kwh", "export_credit_rs",
+                "net_monthly_rs"} <= set(rows[0])
+
+        r = client.post("/api/v1/roi-export?format=xlsx", json=valid_payload)
+        assert r.status_code == 200
+        assert "spreadsheetml" in r.mimetype
+        assert r.headers["X-Export-Filename"].endswith(".xlsx")
+        content = r.get_data()
+        assert zipfile.is_zipfile(io.BytesIO(content))
+        wb = load_workbook(io.BytesIO(content), read_only=True)
+        assert {"Summary", "Annual", "Monthly", "Export scenarios", "Sensitivity tornado"} <= set(wb.sheetnames)
+        assert wb["Monthly"].max_row == 301
+        wb.close()
+
+        # "excel" is accepted as an alias for xlsx.
+        alias = client.post("/api/v1/roi-export?format=excel", json=valid_payload)
+        assert alias.status_code == 200 and "spreadsheetml" in alias.mimetype
+
+        assert client.post("/api/v1/roi-export?format=pdf", json=valid_payload).status_code == 422
+        assert client.post("/api/v1/roi-export", data="not json").status_code == 415
+        assert client.post("/api/v1/roi-export?format=csv", json={**valid_payload, "city": "atlantis"}).status_code == 422
+
+    def test_exact_sizing_unavailable_returns_503_without_raw_weather(
+        self, client, valid_payload, tmp_path, monkeypatch,
+    ):
+        import stage2_simulate_pv as stage2
+
+        monkeypatch.setattr(stage2, "RAW_DIR", tmp_path / "missing_raw")
+        payload = {**valid_payload, "system_kwp": 5.3, "exact_sizing": True}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 503
+        err = r.get_json()["error"]
+        assert "raw weather" in err.lower()
+        assert "monthly_cashflow" not in r.get_json()
+        # Compare and export surface the same actionable 503 instead of a generic 500.
+        cmp_r = client.post("/api/v1/compare", json={"systems": [valid_payload, payload]})
+        assert cmp_r.status_code == 503
+        exp_r = client.post("/api/v1/roi-export?format=csv", json=payload)
+        assert exp_r.status_code == 503
+        # Explicit false is accepted and uses the reference profile.
+        ok = client.post("/api/v1/roi-report", json={**valid_payload, "exact_sizing": False})
+        assert ok.status_code == 200
+        assert ok.get_json()["input"]["site"].get("generation_basis") is None
 
     def test_missing_profile_returns_503(self, client, valid_payload, tmp_path, monkeypatch):
         monkeypatch.setenv("SOLAR_SITES_DIR", str(tmp_path / "empty_sites"))
@@ -919,3 +1193,24 @@ class TestRealArtifacts:
         assert res["npv_rs"] > 0
         assert res["self_consumed_kwh"] > 0 and res["exported_kwh"] > 0
         assert 1_300 <= res["specific_yield_kwh_per_kwp"] <= 1_750
+
+    def test_exact_resimulation_selects_inverter_and_caches_profile(self, config, tmp_path):
+        if not (RAW_DIR / "delhi_hourly.csv").exists() or not (RAW_DIR / "delhi_meta.json").exists():
+            pytest.skip("Stage 1 raw weather not generated yet")
+        from sizing import load_or_resimulate_profile, resimulated_cache_dir
+
+        profile = load_or_resimulate_profile("delhi", 4.2, config, sites_dir=tmp_path, raw_dir=RAW_DIR)
+        meta = profile["meta"]
+        assert meta["generation_basis"] == "resimulated"
+        assert meta["layout_mode"] == "resimulated"
+        assert meta["requested_kwp"] == pytest.approx(4.2)
+        assert meta["system_kwp_ref"] == pytest.approx(4.2, abs=0.1)
+        assert meta["inverter"]
+        assert 1.0 <= meta["dc_ac_ratio"] <= 1.35
+        assert profile["hourly"] is not None and len(profile["hourly"]) in (8760, 8784)
+        cache_dir = resimulated_cache_dir("delhi", 4.2, tmp_path)
+        assert (cache_dir / "delhi.json").exists()
+        assert (cache_dir / "delhi_hourly_1kwp.csv.gz").exists()
+        # Second call hits the cache and keeps the same metadata.
+        cached = load_or_resimulate_profile("delhi", 4.2, config, sites_dir=tmp_path, raw_dir=RAW_DIR)
+        assert cached["meta"] == meta
