@@ -44,6 +44,29 @@ def test_openapi_roi_request_matches_validator_fields():
     assert schema["additionalProperties"] is False
 
 
+def test_openapi_refs_resolve_and_new_schemas_exist():
+    spec = _load_spec()
+    schemas = spec["components"]["schemas"]
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "$ref" in node:
+                ref = node["$ref"]
+                assert ref.startswith("#/components/schemas/"), ref
+                assert ref.split("/")[-1] in schemas, f"unresolved schema ref {ref}"
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(spec)
+    for name in ("CompareRequest", "CompareResponse", "ComparisonRow", "Sensitivity",
+                 "ExportScenario", "TornadoRow", "ExportCreditBasis"):
+        assert name in schemas, name
+    assert spec["info"]["version"] == "2.0.0"
+
+
 def test_postman_collection_only_calls_documented_routes():
     spec = _load_spec()
     collection = json.loads(POSTMAN_PATH.read_text(encoding="utf-8"))

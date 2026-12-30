@@ -38,16 +38,19 @@ jobs:
           import json, pathlib, yaml
           spec = yaml.safe_load(pathlib.Path("docs/openapi.yaml").read_text(encoding="utf-8"))
           assert spec["openapi"].startswith("3."), spec.get("openapi")
-          for path in ("/api/v1/health", "/api/v1/sites", "/api/v1/roi-report", "/"):
+          for path in ("/api/v1/health", "/api/v1/sites", "/api/v1/roi-report",
+                       "/api/v1/compare", "/api/v1/roi-export", "/"):
               assert path in spec["paths"], f"missing OpenAPI path {path}"
-          assert "RoiRequest" in spec["components"]["schemas"]
+          for schema in ("RoiRequest", "CompareRequest", "CompareResponse", "Sensitivity"):
+              assert schema in spec["components"]["schemas"], f"missing schema {schema}"
+          assert spec["info"]["version"] == "2.0.0"
           collection = json.loads(pathlib.Path("docs/solar_roi.postman_collection.json").read_text(encoding="utf-8"))
           assert collection["info"]["schema"].endswith("v2.1.0/collection.json")
           print(f"OpenAPI OK ({len(spec['paths'])} paths); Postman collection OK ({len(collection['item'])} folders)")
           PY
 
       - name: Byte-compile
-        run: python -m compileall -q app.py solar_common.py stage1_fetch_weather.py stage2_simulate_pv.py stage4_forecast_10yr.py stage56_financial_roi.py tests
+        run: python -m compileall -q app.py solar_common.py reporting.py sizing.py stage1_fetch_weather.py stage2_simulate_pv.py stage4_forecast_10yr.py stage56_financial_roi.py tests
 
       - name: Run tests
         run: python -m pytest tests/ -q --tb=short

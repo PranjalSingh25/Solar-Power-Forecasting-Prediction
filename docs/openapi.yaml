@@ -2,18 +2,12 @@ openapi: 3.0.3
 info:
   title: Solar ROI Prediction API
   version: 2.0.0
-  description: |
-    Validated rooftop-solar ROI projections for 12 Indian cities, built from
-    NASA POWER 2016–2025 hourly weather, pvlib PV simulation and per-site
-    DISCOM slab/tier tariffs.
-
-    - Canonical routes are under `/api/v1`; legacy aliases (`/health`,
-      `/tariffs`, `/roi-report`) are kept for existing clients and marked deprecated.
-    - Financial values are nominal INR unless the field name ends in `_pct`,
-      `_rate`, `_ratio` or `_years`.
-    - Validation failures return `422` with every invalid field, never a stack trace.
-    - `GET /` returns an HTML dashboard when `Accept` prefers `text/html`, otherwise
-      a JSON index.
+  description: "Validated rooftop-solar ROI projections for 12 Indian cities, built from\nNASA POWER 2016–2025 hourly\
+    \ weather, pvlib PV simulation and per-site\nDISCOM slab/tier tariffs.\n\n- Canonical routes are under `/api/v1`;\
+    \ legacy aliases (`/health`,\n  `/tariffs`, `/roi-report`) are kept for existing clients and marked deprecated.\n\
+    - Financial values are nominal INR unless the field name ends in `_pct`,\n  `_rate`, `_ratio` or `_years`.\n\
+    - Validation failures return `422` with every invalid field, never a stack trace.\n- `GET /` returns an HTML\
+    \ dashboard when `Accept` prefers `text/html`, otherwise\n  a JSON index.\n"
   contact:
     name: Pranjal Singh
     url: https://github.com/PranjalSingh25
@@ -21,237 +15,286 @@ info:
     name: MIT
     url: https://opensource.org/licenses/MIT
 servers:
-  - url: http://127.0.0.1:5001
-    description: Local Flask server (python app.py)
+- url: http://127.0.0.1:5001
+  description: Local Flask server (python app.py)
 tags:
-  - name: health
-  - name: sites
-  - name: roi
-  - name: compare
-  - name: export
-
+- name: health
+- name: sites
+- name: roi
+- name: compare
+- name: export
 paths:
   /api/v1/health:
     get:
-      tags: [health]
+      tags:
+      - health
       summary: Service and generation-profile readiness
-      description: |
-        Returns `200` with `status: ok` when the default city's Stage 4 profile is
+      description: 'Returns `200` with `status: ok` when the default city''s Stage 4 profile is
+
         present. Returns `503` with `status: degraded` and the same body shape when
-        it is missing; other cities' readiness is listed in `profiles_ready` /
+
+        it is missing; other cities'' readiness is listed in `profiles_ready` /
+
         `profiles_missing`.
+
+        '
       operationId: getHealth
       responses:
-        "200":
+        '200':
           description: Default city profile is ready
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthResponse"
+                $ref: '#/components/schemas/HealthResponse'
               example:
                 status: ok
                 version: 2.0.0
                 default_city: delhi
                 forecast_ready: true
-                profiles_ready: [ahmedabad, bangalore, bhopal, chandigarh, chennai, delhi, hyderabad, jaipur, kolkata, lucknow, mumbai, pune]
+                profiles_ready:
+                - ahmedabad
+                - bangalore
+                - bhopal
+                - chandigarh
+                - chennai
+                - delhi
+                - hyderabad
+                - jaipur
+                - kolkata
+                - lucknow
+                - mumbai
+                - pune
                 profiles_missing: []
-        "503":
+        '503':
           description: Default city profile is missing
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthResponse"
+                $ref: '#/components/schemas/HealthResponse'
               example:
                 status: degraded
                 version: 2.0.0
                 default_city: delhi
                 forecast_ready: false
                 profiles_ready: []
-                profiles_missing: [ahmedabad, bangalore, bhopal, chandigarh, chennai, delhi, hyderabad, jaipur, kolkata, lucknow, mumbai, pune]
-
+                profiles_missing:
+                - ahmedabad
+                - bangalore
+                - bhopal
+                - chandigarh
+                - chennai
+                - delhi
+                - hyderabad
+                - jaipur
+                - kolkata
+                - lucknow
+                - mumbai
+                - pune
   /api/v1/sites:
     get:
-      tags: [sites]
+      tags:
+      - sites
       summary: Configured sites, tariff basis, subsidy slabs and finance defaults
       operationId: getSites
       responses:
-        "200":
+        '200':
           description: All configured sites
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SitesResponse"
-
+                $ref: '#/components/schemas/SitesResponse'
   /api/v1/roi-report:
     post:
-      tags: [roi]
+      tags:
+      - roi
       summary: Run a validated monthly ROI projection
-      description: |
-        Projects monthly generation, self-consumption, export credit, O&M,
+      description: 'Projects monthly generation, self-consumption, export credit, O&M,
+
         inverter replacement and net cash flow over `horizon_years` (default 25),
+
         then returns payback, NPV, IRR, generation and CO2 metrics. Uses the same
+
         engine as `stage56_financial_roi.py`.
 
+
         Optional numeric assumptions are fractions, not percentages
+
         (`tariff_escalation: 0.05` means 5%/year). Unknown fields are rejected.
+
+        '
       operationId: createRoiReport
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RoiRequest"
+              $ref: '#/components/schemas/RoiRequest'
             example:
               system_kwp: 6.0
               install_cost_rs: 270000
               monthly_usage_kwh: 450
               city: delhi
       responses:
-        "200":
+        '200':
           description: ROI projection
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RoiResponse"
-        "400":
+                $ref: '#/components/schemas/RoiResponse'
+        '400':
           description: Request body is not valid JSON
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Request body is not valid JSON
-        "415":
+        '415':
           description: Content-Type is not application/json
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Content-Type must be application/json
-        "422":
+        '422':
           description: Validation failed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
+                $ref: '#/components/schemas/ValidationErrorResponse'
               example:
                 error: Validation failed
                 fields:
-                  - field: system_kwp
-                    message: system_kwp must be greater than 0
-                  - field: city
-                    message: "Unknown city 'atlantis'. Supported cities: ahmedabad, bangalore, bhopal, chandigarh, chennai, delhi, hyderabad, jaipur, kolkata, lucknow, mumbai, pune"
-        "500":
+                - field: system_kwp
+                  message: system_kwp must be greater than 0
+                - field: city
+                  message: 'Unknown city ''atlantis''. Supported cities: ahmedabad, bangalore, bhopal, chandigarh,
+                    chennai, delhi, hyderabad, jaipur, kolkata, lucknow, mumbai, pune'
+        '500':
           description: Unexpected server error (generic message, no internals)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Internal ROI calculation error
-        "503":
+        '503':
           description: City is configured but its generation profile has not been built
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: '#/components/schemas/ErrorResponse'
               example:
-                error: "No generation profile is available for 'delhi' yet. Run stage1 -> stage2 -> stage4 for that city."
-
+                error: No generation profile is available for 'delhi' yet. Run stage1 -> stage2 -> stage4 for that
+                  city.
   /api/v1/compare:
     post:
-      tags: [compare]
+      tags:
+      - compare
       summary: Compare 2-6 systems side by side
-      description: |
-        Runs the same projection engine as `/api/v1/roi-report` for each system
+      description: 'Runs the same projection engine as `/api/v1/roi-report` for each system
+
         (without sensitivity variants) and returns rows plus best-NPV, best-IRR,
+
         fastest-payback and best-net-profit winners. Each system must include all
+
         four required ROI fields; optional ROI fields are accepted per system.
+
         Counts outside 2-6 return 422.
+
+        '
       operationId: compareSystems
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CompareRequest"
+              $ref: '#/components/schemas/CompareRequest'
             example:
               systems:
-                - city: delhi
-                  system_kwp: 6.0
-                  install_cost_rs: 270000
-                  monthly_usage_kwh: 450
-                - city: mumbai
-                  system_kwp: 6.0
-                  install_cost_rs: 270000
-                  monthly_usage_kwh: 450
+              - city: delhi
+                system_kwp: 6.0
+                install_cost_rs: 270000
+                monthly_usage_kwh: 450
+              - city: mumbai
+                system_kwp: 6.0
+                install_cost_rs: 270000
+                monthly_usage_kwh: 450
       responses:
-        "200":
+        '200':
           description: Side-by-side comparison
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CompareResponse"
-        "400":
+                $ref: '#/components/schemas/CompareResponse'
+        '400':
           description: Request body is not valid JSON
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "415":
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
           description: Content-Type is not application/json
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "422":
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
           description: Validation failed (list length or nested fields)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
-        "500":
+                $ref: '#/components/schemas/ValidationErrorResponse'
+        '500':
           description: Unexpected server error (generic message, no internals)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "503":
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
           description: A city profile is missing or exact re-simulation lacks raw weather
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/roi-export:
     post:
-      tags: [export]
+      tags:
+      - export
       summary: Export a projection as CSV or Excel
-      description: |
-        Runs the same projection and returns an attachment. `format=csv` (default)
+      description: 'Runs the same projection and returns an attachment. `format=csv` (default)
+
         returns the 300-row monthly cash-flow table. `format=xlsx` (alias `excel`)
+
         returns a multi-sheet workbook with Summary, Annual, Monthly, Export
+
         scenarios and Sensitivity tornado sheets. The filename is also exposed in
+
         the `X-Export-Filename` response header.
+
+        '
       operationId: exportRoiReport
       parameters:
-        - name: format
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [csv, xlsx, excel]
-            default: csv
-          description: Output format.
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - csv
+          - xlsx
+          - excel
+          default: csv
+        description: Output format.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RoiRequest"
+              $ref: '#/components/schemas/RoiRequest'
       responses:
-        "200":
+        '200':
           description: Exported report attachment
           headers:
             Content-Disposition:
@@ -269,47 +312,49 @@ paths:
               schema:
                 type: string
                 format: binary
-        "400":
+        '400':
           description: Request body is not valid JSON
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "415":
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
           description: Content-Type is not application/json
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "422":
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
           description: Validation failed (bad format or ROI payload)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
-        "500":
+                $ref: '#/components/schemas/ValidationErrorResponse'
+        '500':
           description: Unexpected server error (generic message, no internals)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "503":
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
           description: City profile is missing or exact re-simulation lacks raw weather
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
+                $ref: '#/components/schemas/ErrorResponse'
   /:
     get:
-      tags: [health]
+      tags:
+      - health
       summary: HTML dashboard or JSON API index
-      description: |
-        Content negotiation on `Accept`: browsers (which prefer `text/html`)
+      description: 'Content negotiation on `Accept`: browsers (which prefer `text/html`)
+
         receive the interactive dashboard; API clients receive a JSON index.
+
+        '
       operationId: getRoot
       responses:
-        "200":
+        '200':
           description: Dashboard HTML or JSON index
           content:
             text/html:
@@ -317,45 +362,45 @@ paths:
                 type: string
             application/json:
               schema:
-                $ref: "#/components/schemas/IndexResponse"
-
+                $ref: '#/components/schemas/IndexResponse'
   /health:
     get:
-      tags: [health]
+      tags:
+      - health
       deprecated: true
       summary: Legacy alias for /api/v1/health
       operationId: getLegacyHealth
       responses:
-        "200":
+        '200':
           description: Default city profile is ready
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthResponse"
-        "503":
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
           description: Default city profile is missing
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthResponse"
-
+                $ref: '#/components/schemas/HealthResponse'
   /tariffs:
     get:
-      tags: [sites]
+      tags:
+      - sites
       deprecated: true
       summary: Legacy alias for /api/v1/sites
       operationId: getLegacyTariffs
       responses:
-        "200":
+        '200':
           description: All configured sites
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SitesResponse"
-
+                $ref: '#/components/schemas/SitesResponse'
   /roi-report:
     post:
-      tags: [roi]
+      tags:
+      - roi
       deprecated: true
       summary: Legacy alias for /api/v1/roi-report
       operationId: createLegacyRoiReport
@@ -364,55 +409,62 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RoiRequest"
+              $ref: '#/components/schemas/RoiRequest'
       responses:
-        "200":
+        '200':
           description: ROI projection
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RoiResponse"
-        "400":
+                $ref: '#/components/schemas/RoiResponse'
+        '400':
           description: Request body is not valid JSON
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "415":
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
           description: Content-Type is not application/json
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "422":
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
           description: Validation failed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
-        "500":
+                $ref: '#/components/schemas/ValidationErrorResponse'
+        '500':
           description: Unexpected server error
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "503":
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
           description: Generation profile missing
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   schemas:
     HealthResponse:
       type: object
       additionalProperties: false
-      required: [status, version, default_city, forecast_ready, profiles_ready, profiles_missing]
+      required:
+      - status
+      - version
+      - default_city
+      - forecast_ready
+      - profiles_ready
+      - profiles_missing
       properties:
         status:
           type: string
-          enum: [ok, degraded]
+          enum:
+          - ok
+          - degraded
         version:
           type: string
           example: 2.0.0
@@ -426,16 +478,29 @@ components:
           type: array
           items:
             type: string
-          example: [delhi, mumbai]
+          example:
+          - delhi
+          - mumbai
         profiles_missing:
           type: array
           items:
             type: string
           example: []
-
     Site:
       type: object
-      required: [city, name, lat, lon, tz, tilt_deg, azimuth_deg, discom, profile_ready, tariff, export_credit, state_subsidy]
+      required:
+      - city
+      - name
+      - lat
+      - lon
+      - tz
+      - tilt_deg
+      - azimuth_deg
+      - discom
+      - profile_ready
+      - tariff
+      - export_credit
+      - state_subsidy
       properties:
         city:
           type: string
@@ -472,15 +537,20 @@ components:
           type: boolean
           description: True when the Stage 4 generation profile exists on disk.
         tariff:
-          $ref: "#/components/schemas/SiteTariff"
+          $ref: '#/components/schemas/SiteTariff'
         export_credit:
-          $ref: "#/components/schemas/ExportCreditConfig"
+          $ref: '#/components/schemas/ExportCreditConfig'
         state_subsidy:
-          $ref: "#/components/schemas/StateSubsidyConfig"
-
+          $ref: '#/components/schemas/StateSubsidyConfig'
     ExportCreditConfig:
       type: object
-      required: [rate_rs_per_kwh, low_rs_per_kwh, high_rs_per_kwh, basis, source, note]
+      required:
+      - rate_rs_per_kwh
+      - low_rs_per_kwh
+      - high_rs_per_kwh
+      - basis
+      - source
+      - note
       properties:
         rate_rs_per_kwh:
           type: number
@@ -501,10 +571,13 @@ components:
         note:
           type: string
           description: Caveats (e.g. DISCOM variation, netting not modelled).
-
     StateSubsidyConfig:
       type: object
-      required: [fixed_rs, rs_per_kwp, source, note]
+      required:
+      - fixed_rs
+      - rs_per_kwp
+      - source
+      - note
       properties:
         fixed_rs:
           type: number
@@ -521,15 +594,22 @@ components:
           type: string
         note:
           type: string
-
     SiteTariff:
       type: object
-      required: [effective_from, source, note, per_unit_addon_rs, surcharge_pct, fixed_charge_rs_per_kw_month, slabs, usage_tiers]
+      required:
+      - effective_from
+      - source
+      - note
+      - per_unit_addon_rs
+      - surcharge_pct
+      - fixed_charge_rs_per_kw_month
+      - slabs
+      - usage_tiers
       properties:
         effective_from:
           type: string
           description: Date the schedule takes effect (ISO date as written in config).
-          example: "2021-10-01"
+          example: '2021-10-01'
         source:
           type: string
           example: DERC domestic tariff schedule FY 2021-22 (slabs unchanged through FY 2025-26)
@@ -549,28 +629,33 @@ components:
           description: Listed for transparency; fixed charges are NOT counted as savings in ROI calculations.
           example: 110.0
         slabs:
-          description: |
-            For flat schedules, an ordered array of progressive slabs. For
+          description: 'For flat schedules, an ordered array of progressive slabs. For
+
             usage-tier sites (Hyderabad, Chennai), this mirrors `usage_tiers`
+
             (an array of tier objects), so consumers should check `usage_tiers`
+
             first.
+
+            '
           oneOf:
-            - type: array
-              items:
-                $ref: "#/components/schemas/Slab"
-            - type: array
-              items:
-                $ref: "#/components/schemas/UsageTier"
+          - type: array
+            items:
+              $ref: '#/components/schemas/Slab'
+          - type: array
+            items:
+              $ref: '#/components/schemas/UsageTier'
         usage_tiers:
           type: array
           nullable: true
           description: Present for sites whose slab table depends on total monthly usage.
           items:
-            $ref: "#/components/schemas/UsageTier"
-
+            $ref: '#/components/schemas/UsageTier'
     Slab:
       type: object
-      required: [upto_kwh, rate]
+      required:
+      - upto_kwh
+      - rate
       properties:
         upto_kwh:
           type: number
@@ -581,10 +666,11 @@ components:
           type: number
           description: Rs per kWh for units in this slab.
           example: 4.5
-
     UsageTier:
       type: object
-      required: [max_usage, slabs]
+      required:
+      - max_usage
+      - slabs
       properties:
         max_usage:
           type: number
@@ -594,11 +680,16 @@ components:
         slabs:
           type: array
           items:
-            $ref: "#/components/schemas/Slab"
-
+            $ref: '#/components/schemas/Slab'
     SitesResponse:
       type: object
-      required: [default_city, default_system_kwp, sites, subsidy_slabs, defaults, disclaimer]
+      required:
+      - default_city
+      - default_system_kwp
+      - sites
+      - subsidy_slabs
+      - defaults
+      - disclaimer
       properties:
         default_city:
           type: string
@@ -609,10 +700,15 @@ components:
         sites:
           type: array
           items:
-            $ref: "#/components/schemas/Site"
+            $ref: '#/components/schemas/Site'
         subsidy_slabs:
           type: object
-          required: [up_to_1_kwp, up_to_2_kwp, up_to_3_kwp, above_3_kwp, state_subsidy]
+          required:
+          - up_to_1_kwp
+          - up_to_2_kwp
+          - up_to_3_kwp
+          - above_3_kwp
+          - state_subsidy
           properties:
             up_to_1_kwp:
               type: integer
@@ -628,15 +724,28 @@ components:
               example: 78000 + 9000 per additional kWp, capped at 10 kWp (141000)
             state_subsidy:
               type: string
-              example: Configured per site under state_subsidy (currently zero unless a verified top-up is added); override with state_subsidy_rs.
+              example: Configured per site under state_subsidy (currently zero unless a verified top-up is added);
+                override with state_subsidy_rs.
         defaults:
-          $ref: "#/components/schemas/FinanceDefaults"
+          $ref: '#/components/schemas/FinanceDefaults'
         disclaimer:
           type: string
-
     FinanceDefaults:
       type: object
-      required: [net_metering_pct, tariff_escalation, discount_rate, horizon_years, degradation_rate, om_rs_per_kwp_year, om_escalation, inverter_replacement_year, inverter_replacement_rs_per_kwp, load_profile, default_load_profile, load_profiles, state_subsidy_rs]
+      required:
+      - net_metering_pct
+      - tariff_escalation
+      - discount_rate
+      - horizon_years
+      - degradation_rate
+      - om_rs_per_kwp_year
+      - om_escalation
+      - inverter_replacement_year
+      - inverter_replacement_rs_per_kwp
+      - load_profile
+      - default_load_profile
+      - load_profiles
+      - state_subsidy_rs
       properties:
         net_metering_pct:
           type: number
@@ -683,11 +792,14 @@ components:
         state_subsidy_rs:
           type: number
           example: 0.0
-
     RoiRequest:
       type: object
       additionalProperties: false
-      required: [system_kwp, install_cost_rs, monthly_usage_kwh, city]
+      required:
+      - system_kwp
+      - install_cost_rs
+      - monthly_usage_kwh
+      - city
       properties:
         system_kwp:
           type: number
@@ -712,21 +824,28 @@ components:
         city:
           type: string
           minLength: 1
-          description: |
-            Configured city key (trimmed, case-insensitive). One of: `delhi`,
+          description: 'Configured city key (trimmed, case-insensitive). One of: `delhi`,
+
             `mumbai`, `bangalore`, `hyderabad`, `chennai`, `kolkata`, `pune`,
+
             `ahmedabad`, `jaipur`, `lucknow`, `chandigarh`, `bhopal`.
+
             Unknown values (including legacy `generic`) are rejected with 422.
+
+            '
           example: delhi
         net_metering_pct:
           type: number
           minimum: 0
           maximum: 1
           default: 1.0
-          description: |
-            Export eligibility multiplier applied to the site's configured
+          description: 'Export eligibility multiplier applied to the site''s configured
+
             Rs/kWh export rate (1.0 = full rate, 0.0 = no export credit). This
+
             is no longer a fraction of the retail tariff.
+
+            '
         export_rate_rs_per_kwh:
           type: number
           minimum: 0
@@ -737,7 +856,8 @@ components:
           type: number
           minimum: 0
           maximum: 1000000
-          description: Additional state top-up subsidy in INR; defaults to the site's configured block (zero unless verified).
+          description: Additional state top-up subsidy in INR; defaults to the site's configured block (zero unless
+            verified).
           example: 0
         load_profile:
           type: string
@@ -752,7 +872,19 @@ components:
             minimum: 0
             maximum: 1000000
           description: Optional Jan..Dec monthly usage in kWh; overrides flat monthly_usage_kwh.
-          example: [500, 480, 460, 440, 420, 400, 400, 420, 440, 460, 480, 500]
+          example:
+          - 500
+          - 480
+          - 460
+          - 440
+          - 420
+          - 400
+          - 400
+          - 420
+          - 440
+          - 460
+          - 480
+          - 500
         load_shape_hourly:
           type: array
           minItems: 24
@@ -765,11 +897,15 @@ components:
         exact_sizing:
           type: boolean
           default: false
-          description: |
-            When true, re-run pvlib for this kWp with an auto-selected inverter
+          description: 'When true, re-run pvlib for this kWp with an auto-selected inverter
+
             (cached under data/processed/sites/_resimulated). Needs Stage 1 raw
-            weather; returns 503 when unavailable. Default scales the site's
+
+            weather; returns 503 when unavailable. Default scales the site''s
+
             reference hourly profile linearly.
+
+            '
         tariff_escalation:
           type: number
           minimum: 0
@@ -817,28 +953,51 @@ components:
           minimum: 0
           maximum: 100000000
           description: Override inverter replacement cost in INR. Defaults to 8000 × system_kwp.
-
     RoiResponse:
       type: object
-      required: [input, subsidy, result, monthly_cashflow, sensitivity]
+      required:
+      - input
+      - subsidy
+      - result
+      - monthly_cashflow
+      - sensitivity
       properties:
         input:
-          $ref: "#/components/schemas/RoiInput"
+          $ref: '#/components/schemas/RoiInput'
         subsidy:
-          $ref: "#/components/schemas/Subsidy"
+          $ref: '#/components/schemas/Subsidy'
         result:
-          $ref: "#/components/schemas/RoiResult"
+          $ref: '#/components/schemas/RoiResult'
         monthly_cashflow:
           type: array
           description: One row per month for horizon_years × 12 (300 rows by default).
           items:
-            $ref: "#/components/schemas/MonthlyCashflowRow"
+            $ref: '#/components/schemas/MonthlyCashflowRow'
         sensitivity:
-          $ref: "#/components/schemas/Sensitivity"
-
+          $ref: '#/components/schemas/Sensitivity'
     RoiInput:
       type: object
-      required: [system_kwp, install_cost_rs, city, site, monthly_usage_kwh, monthly_usage_profile_kwh, annual_usage_kwh, load_profile, load_shape_hourly, net_metering_pct, export_rate_rs_per_kwh, state_subsidy_rs, tariff_escalation, discount_rate, horizon_years, degradation_rate, annual_om_rs, om_escalation, inverter_replacement_year, inverter_replacement_cost_rs]
+      required:
+      - system_kwp
+      - install_cost_rs
+      - city
+      - site
+      - monthly_usage_kwh
+      - monthly_usage_profile_kwh
+      - annual_usage_kwh
+      - load_profile
+      - load_shape_hourly
+      - net_metering_pct
+      - export_rate_rs_per_kwh
+      - state_subsidy_rs
+      - tariff_escalation
+      - discount_rate
+      - horizon_years
+      - degradation_rate
+      - annual_om_rs
+      - om_escalation
+      - inverter_replacement_year
+      - inverter_replacement_cost_rs
       properties:
         system_kwp:
           type: number
@@ -850,7 +1009,7 @@ components:
           type: string
           example: delhi
         site:
-          $ref: "#/components/schemas/SiteSummary"
+          $ref: '#/components/schemas/SiteSummary'
         monthly_usage_kwh:
           type: number
           example: 450.0
@@ -858,7 +1017,19 @@ components:
           type: array
           items:
             type: number
-          example: [450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0, 450.0]
+          example:
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
+          - 450.0
         annual_usage_kwh:
           type: number
           example: 5400.0
@@ -869,7 +1040,31 @@ components:
           type: array
           items:
             type: number
-          example: [0.03, 0.02, 0.02, 0.02, 0.02, 0.03, 0.04, 0.05, 0.04, 0.04, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.05, 0.08, 0.09, 0.08, 0.06, 0.05, 0.04]
+          example:
+          - 0.03
+          - 0.02
+          - 0.02
+          - 0.02
+          - 0.02
+          - 0.03
+          - 0.04
+          - 0.05
+          - 0.04
+          - 0.04
+          - 0.03
+          - 0.03
+          - 0.03
+          - 0.03
+          - 0.03
+          - 0.03
+          - 0.03
+          - 0.05
+          - 0.08
+          - 0.09
+          - 0.08
+          - 0.06
+          - 0.05
+          - 0.04
         net_metering_pct:
           type: number
           example: 1.0
@@ -905,10 +1100,18 @@ components:
         inverter_replacement_cost_rs:
           type: number
           example: 48000.0
-
     SiteSummary:
       type: object
-      required: [city, name, lat, lon, altitude_m, tz, tilt_deg, azimuth_deg, discom]
+      required:
+      - city
+      - name
+      - lat
+      - lon
+      - altitude_m
+      - tz
+      - tilt_deg
+      - azimuth_deg
+      - discom
       properties:
         city:
           type: string
@@ -944,10 +1147,10 @@ components:
           example: 10
         data_start:
           type: string
-          example: "2016-01-01T05:30:00+05:30"
+          example: '2016-01-01T05:30:00+05:30'
         data_end:
           type: string
-          example: "2026-01-01T04:30:00+05:30"
+          example: '2026-01-01T04:30:00+05:30'
         annual_kwh_per_kwp:
           type: number
           example: 1326.8
@@ -960,17 +1163,52 @@ components:
         generated_at:
           type: string
           format: date-time
-          example: "2026-12-30T08:48:41+00:00"
+          example: '2026-12-30T08:48:41+00:00'
         weather_source:
           type: string
           example: NASA POWER API hourly (community=RE, time-standard=UTC)
         losses_pct_total:
           type: number
           example: 11.0
-
+        system_kwp_ref:
+          type: number
+          example: 6.0006
+        inverter:
+          type: string
+          nullable: true
+          example: Delta Electronics SOLIVIA 6.6 NA G4 TL 240V
+        dc_ac_ratio:
+          type: number
+          nullable: true
+          example: 1.1
+        horizon_shading_loss_pct:
+          type: number
+          example: 0.4
+        generation_basis:
+          type: string
+          enum:
+          - reference_profile
+          - resimulated
+          description: Present when the exact re-simulation path was used.
+        requested_kwp:
+          type: number
+          description: Requested kWp for exact re-simulation.
+        layout_mode:
+          type: string
+          description: Module layout mode for exact re-simulation.
+        modules_total:
+          type: integer
+          description: Whole-module count for exact re-simulation.
+        inverter_paco_w:
+          type: number
+          description: Selected inverter AC rating for exact re-simulation.
     Subsidy:
       type: object
-      required: [pm_surya_ghar_rs, net_investment_rs]
+      required:
+      - pm_surya_ghar_rs
+      - state_subsidy_rs
+      - total_subsidy_rs
+      - net_investment_rs
       properties:
         pm_surya_ghar_rs:
           type: integer
@@ -980,15 +1218,35 @@ components:
           type: number
           description: Install cost minus subsidy, clamped at 0.
           example: 165000.0
-
+        state_subsidy_rs:
+          type: number
+          example: 0.0
+        total_subsidy_rs:
+          type: number
+          example: 105000.0
     RoiResult:
       type: object
-      required: [payback_month, payback_years, payback_readable, payback_discounted_years, net_profit_horizon_rs, npv_rs, irr_annual_pct, horizon_years, total_kwh, self_consumed_kwh, exported_kwh, co2_saved_tonnes, specific_yield_kwh_per_kwp, tariff_basis]
+      required:
+      - payback_month
+      - payback_years
+      - payback_readable
+      - payback_discounted_years
+      - net_profit_horizon_rs
+      - npv_rs
+      - irr_annual_pct
+      - horizon_years
+      - total_kwh
+      - self_consumed_kwh
+      - exported_kwh
+      - co2_saved_tonnes
+      - specific_yield_kwh_per_kwp
+      - tariff_basis
       properties:
         payback_month:
           type: integer
           nullable: true
-          description: First month index where cumulative net cash flow reaches net investment; null if not reached within the horizon.
+          description: First month index where cumulative net cash flow reaches net investment; null if not reached
+            within the horizon.
           example: 59
         payback_years:
           type: number
@@ -1035,29 +1293,49 @@ components:
           description: Year-1 specific yield of the site profile in kWh/kWp.
           example: 1326.8
         tariff_basis:
-          $ref: "#/components/schemas/TariffBasis"
-
+          $ref: '#/components/schemas/TariffBasis'
     TariffBasis:
       type: object
-      required: [discom, effective_from, source, note, net_metering_note]
+      required:
+      - discom
+      - effective_from
+      - source
+      - note
+      - net_metering_note
       properties:
         discom:
           type: string
           example: BSES Rajdhani / Tata Power Delhi (DERC)
         effective_from:
           type: string
-          example: "2021-10-01"
+          example: '2021-10-01'
         source:
           type: string
         note:
           type: string
         net_metering_note:
           type: string
-          example: Exports credited at 80% of the consumer's blended effective tariff; fixed charges are not counted as savings.
-
+          example: Exports credited at 80% of the consumer's blended effective tariff; fixed charges are not counted
+            as savings.
+        export_credit:
+          $ref: '#/components/schemas/ExportCreditBasis'
     MonthlyCashflowRow:
       type: object
-      required: [month_idx, year, month, kwh_generated, self_consumed_kwh, exported_kwh, tariff_multiplier, grid_savings_rs, export_credit_rs, om_cost_rs, replacement_cost_rs, net_monthly_rs, cumulative_rs]
+      required:
+      - month_idx
+      - year
+      - month
+      - kwh_generated
+      - self_consumed_kwh
+      - exported_kwh
+      - tariff_multiplier
+      - export_rate_rs_per_kwh
+      - grid_savings_rs
+      - export_credit_rs
+      - om_cost_rs
+      - replacement_cost_rs
+      - net_monthly_rs
+      - cumulative_rs
       properties:
         month_idx:
           type: integer
@@ -1102,17 +1380,21 @@ components:
         cumulative_rs:
           type: number
           example: 1955.88
-
+        export_rate_rs_per_kwh:
+          type: number
+          description: Effective export rate (Rs/kWh) applied in that month; 0 when eligibility is 0.
     ErrorResponse:
       type: object
-      required: [error]
+      required:
+      - error
       properties:
         error:
           type: string
-
     ValidationErrorResponse:
       type: object
-      required: [error, fields]
+      required:
+      - error
+      - fields
       properties:
         error:
           type: string
@@ -1120,11 +1402,12 @@ components:
         fields:
           type: array
           items:
-            $ref: "#/components/schemas/FieldError"
-
+            $ref: '#/components/schemas/FieldError'
     FieldError:
       type: object
-      required: [field, message]
+      required:
+      - field
+      - message
       properties:
         field:
           type: string
@@ -1132,10 +1415,16 @@ components:
         message:
           type: string
           example: system_kwp must be greater than 0
-
     IndexResponse:
       type: object
-      required: [service, version, docs, endpoints, aliases, sites, forecast_ready]
+      required:
+      - service
+      - version
+      - docs
+      - endpoints
+      - aliases
+      - sites
+      - forecast_ready
       properties:
         service:
           type: string
@@ -1147,6 +1436,7 @@ components:
           type: string
         endpoints:
           type: object
+          description: Route-to-description map for the canonical API.
           additionalProperties:
             type: string
         aliases:
@@ -1159,3 +1449,313 @@ components:
             type: string
         forecast_ready:
           type: boolean
+    ExportCreditBasis:
+      type: object
+      required:
+      - rate_rs_per_kwh
+      - low_rs_per_kwh
+      - high_rs_per_kwh
+      - eligibility_pct
+      - effective_rate_rs_per_kwh
+      - effective_low_rs_per_kwh
+      - effective_high_rs_per_kwh
+      - basis
+      - source
+      - note
+      - overridden
+      properties:
+        rate_rs_per_kwh:
+          type: number
+          example: 5.5
+        low_rs_per_kwh:
+          type: number
+          example: 4.5
+        high_rs_per_kwh:
+          type: number
+          example: 5.92
+        eligibility_pct:
+          type: number
+          description: Eligibility multiplier (1.0 = full rate).
+          example: 1.0
+        effective_rate_rs_per_kwh:
+          type: number
+          example: 5.5
+        effective_low_rs_per_kwh:
+          type: number
+          example: 4.5
+        effective_high_rs_per_kwh:
+          type: number
+          example: 5.92
+        basis:
+          type: string
+        source:
+          type: string
+        note:
+          type: string
+        overridden:
+          type: boolean
+          example: false
+    ExportScenario:
+      type: object
+      required:
+      - case
+      - export_rate_rs_per_kwh
+      - payback_month
+      - payback_readable
+      - npv_rs
+      - irr_annual_pct
+      - net_profit_horizon_rs
+      properties:
+        case:
+          type: string
+          enum:
+          - low
+          - base
+          - high
+        export_rate_rs_per_kwh:
+          type: number
+          example: 5.5
+        payback_month:
+          type: integer
+          nullable: true
+          example: 46
+        payback_readable:
+          type: string
+          example: 3 years 10 months
+        npv_rs:
+          type: number
+          example: 554394.0
+        irr_annual_pct:
+          type: number
+          nullable: true
+          example: 32.11
+        net_profit_horizon_rs:
+          type: number
+          example: 1576783.0
+    TornadoRow:
+      type: object
+      required:
+      - driver
+      - label
+      - low_label
+      - high_label
+      - npv_low_rs
+      - npv_high_rs
+      - npv_swing_rs
+      - payback_low_month
+      - payback_high_month
+      - irr_low_pct
+      - irr_high_pct
+      properties:
+        driver:
+          type: string
+          example: tariff_escalation
+        label:
+          type: string
+          example: Tariff escalation
+        low_label:
+          type: string
+          example: 3.0%/yr
+        high_label:
+          type: string
+          example: 7.0%/yr
+        npv_low_rs:
+          type: number
+          example: 405511.0
+        npv_high_rs:
+          type: number
+          example: 750715.0
+        npv_swing_rs:
+          type: number
+          example: 345204.0
+        payback_low_month:
+          type: integer
+          nullable: true
+          example: 48
+        payback_high_month:
+          type: integer
+          nullable: true
+          example: 45
+        irr_low_pct:
+          type: number
+          nullable: true
+          example: 29.51
+        irr_high_pct:
+          type: number
+          nullable: true
+          example: 34.64
+    Sensitivity:
+      type: object
+      required:
+      - base_npv_rs
+      - export_compensation
+      - tornado
+      - tornado_basis
+      properties:
+        base_npv_rs:
+          type: number
+          example: 554394.0
+        export_compensation:
+          type: object
+          required:
+          - scenarios
+          - note
+          properties:
+            scenarios:
+              type: array
+              items:
+                $ref: '#/components/schemas/ExportScenario'
+            note:
+              type: string
+        tornado:
+          type: array
+          description: One-at-a-time NPV drivers sorted by swing, largest first.
+          items:
+            $ref: '#/components/schemas/TornadoRow'
+        tornado_basis:
+          type: string
+          example: 25-year NPV at a 7.0% discount rate; one driver varied at a time.
+    CompareRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - systems
+      properties:
+        systems:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/RoiRequest'
+          description: 2-6 complete ROI payloads, each validated independently.
+    ComparisonRow:
+      type: object
+      required:
+      - label
+      - city
+      - name
+      - system_kwp
+      - install_cost_rs
+      - monthly_usage_kwh
+      - export_rate_rs_per_kwh
+      - total_subsidy_rs
+      - net_investment_rs
+      - payback_month
+      - payback_readable
+      - payback_discounted_years
+      - npv_rs
+      - irr_annual_pct
+      - net_profit_horizon_rs
+      - total_kwh
+      - self_consumed_kwh
+      - exported_kwh
+      - specific_yield_kwh_per_kwp
+      - co2_saved_tonnes
+      properties:
+        label:
+          type: string
+          example: New Delhi 6 kWp
+        city:
+          type: string
+          example: delhi
+        name:
+          type: string
+          example: New Delhi
+        system_kwp:
+          type: number
+          example: 6.0
+        install_cost_rs:
+          type: number
+          example: 270000.0
+        monthly_usage_kwh:
+          type: number
+          example: 450.0
+        export_rate_rs_per_kwh:
+          type: number
+          example: 5.5
+        total_subsidy_rs:
+          type: number
+          example: 105000.0
+        net_investment_rs:
+          type: number
+          example: 165000.0
+        payback_month:
+          type: integer
+          nullable: true
+          example: 46
+        payback_readable:
+          type: string
+          example: 3 years 10 months
+        payback_discounted_years:
+          type: number
+          nullable: true
+          example: 4.42
+        npv_rs:
+          type: number
+          example: 554394.0
+        irr_annual_pct:
+          type: number
+          nullable: true
+          example: 32.11
+        net_profit_horizon_rs:
+          type: number
+          example: 1576783.0
+        total_kwh:
+          type: number
+          example: 187522.8
+        self_consumed_kwh:
+          type: number
+          example: 46582.3
+        exported_kwh:
+          type: number
+          example: 140940.4
+        specific_yield_kwh_per_kwp:
+          type: number
+          example: 1326.8
+        co2_saved_tonnes:
+          type: number
+          example: 153.77
+    CompareResponse:
+      type: object
+      required:
+      - count
+      - comparisons
+      - best
+      - note
+      properties:
+        count:
+          type: integer
+          example: 3
+        comparisons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComparisonRow'
+        best:
+          type: object
+          required:
+          - npv
+          - irr
+          - payback
+          - net_profit
+          properties:
+            npv: &id001
+              type: object
+              required:
+              - index
+              - label
+              - value
+              properties:
+                index:
+                  type: integer
+                  example: 0
+                label:
+                  type: string
+                  example: New Delhi 6 kWp
+                value:
+                  type: number
+                  example: 554394.0
+            irr: *id001
+            payback: *id001
+            net_profit: *id001
+        note:
+          type: string

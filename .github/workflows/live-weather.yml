@@ -1,0 +1,51 @@
+name: Live NASA weather check
+
+on:
+  workflow_dispatch:
+    inputs:
+      city:
+        description: Configured city key to fetch and simulate
+        required: false
+        default: delhi
+        type: string
+  schedule:
+    # Monthly sanity check that the NASA POWER endpoint and the live pipeline still work.
+    - cron: "17 3 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-weather-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIVE_CITY: ${{ github.event.inputs.city || 'delhi' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch live NASA POWER weather
+        run: python stage1_fetch_weather.py --city "$LIVE_CITY"
+
+      - name: Simulate PV and build the site profile
+        run: |
+          python stage2_simulate_pv.py --city "$LIVE_CITY"
+          python stage4_forecast_10yr.py --city "$LIVE_CITY"
+
+      - name: Run the full suite with real artifacts present
+        run: python -m pytest tests/ -q --tb=short
