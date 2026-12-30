@@ -2,8 +2,9 @@
   "info": {
     "_postman_id": "5c7f1a1e-2f6b-4a0d-9b8e-solar-roi-0001",
     "name": "Solar ROI Prediction API",
-    "description": "Ready-made requests for the Solar ROI Prediction API (v1.0.0). Start the server with `python app.py`, then set `baseUrl` if needed (default http://127.0.0.1:5001). Canonical routes are under /api/v1; legacy aliases are also included. Full contract: docs/openapi.yaml.",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    "description": "Ready-made requests for the Solar ROI Prediction API (v2.0.0). Start the server with `python app.py`, then set `baseUrl` if needed (default http://127.0.0.1:5001). Canonical routes are under /api/v1; legacy aliases are also included. Full contract: docs/openapi.yaml.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "2.0.0"
   },
   "variable": [
     {
@@ -41,7 +42,12 @@
           "name": "Root JSON index",
           "request": {
             "method": "GET",
-            "header": [{ "key": "Accept", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/",
             "description": "Returns the API index when Accept prefers JSON."
           }
@@ -57,7 +63,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/api/v1/sites",
-            "description": "12 configured cities with coordinates, tariff source/effective date/note, subsidy slabs and finance defaults."
+            "description": "12 configured cities with coordinates, DISCOM tariff basis, per-site export credit rates (base/low/high in Rs/kWh), state subsidy blocks, load profiles and finance defaults."
           },
           "event": [
             {
@@ -89,13 +95,22 @@
           "name": "Delhi 6 kWp — default assumptions",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "6 kWp, Rs 2,70,000 installed cost, 450 kWh/month, New Delhi, all finance defaults (25 years, 5% escalation, 7% discount, 80% net metering).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "event": [
@@ -116,13 +131,22 @@
           "name": "Delhi 3 kWp — subsidy and scaling",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "Same assumptions with 3 kWp. Generation should be about half of the 6 kWp case; subsidy is Rs 78,000.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 3.0,\n  \"install_cost_rs\": 135000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "event": [
@@ -141,13 +165,22 @@
           "name": "Mumbai 6 kWp — different city profile",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "Switching city changes both the generation profile and the tariff schedule.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"mumbai\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
@@ -155,13 +188,22 @@
           "name": "Custom assumptions — all optional fields",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
-            "description": "Shows every optional override. Rates are fractions (0.04 = 4%). inverter_replacement_year: null disables replacement.",
+            "description": "Shows every optional override. Rates are fractions (0.04 = 4%). net_metering_pct is an export eligibility multiplier (1.0 = full site export rate). inverter_replacement_year: null disables replacement.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"system_kwp\": 8.0,\n  \"install_cost_rs\": 360000,\n  \"monthly_usage_kwh\": 600,\n  \"city\": \"ahmedabad\",\n  \"net_metering_pct\": 0.75,\n  \"tariff_escalation\": 0.04,\n  \"discount_rate\": 0.08,\n  \"horizon_years\": 20,\n  \"degradation_rate\": 0.006,\n  \"annual_om_rs\": 6000,\n  \"om_escalation\": 0.06,\n  \"inverter_replacement_year\": null,\n  \"inverter_replacement_cost_rs\": 64000\n}",
-              "options": { "raw": { "language": "json" } }
+              "raw": "{\n  \"system_kwp\": 8.0,\n  \"install_cost_rs\": 360000,\n  \"monthly_usage_kwh\": 600,\n  \"city\": \"ahmedabad\",\n  \"net_metering_pct\": 1.0,\n  \"export_rate_rs_per_kwh\": 2.5,\n  \"state_subsidy_rs\": 0,\n  \"load_profile\": \"daytime_heavy\",\n  \"monthly_usage_profile_kwh\": [\n    700,\n    650,\n    600,\n    580,\n    560,\n    540,\n    520,\n    540,\n    560,\n    580,\n    620,\n    680\n  ],\n  \"tariff_escalation\": 0.04,\n  \"discount_rate\": 0.08,\n  \"horizon_years\": 20,\n  \"degradation_rate\": 0.006,\n  \"annual_om_rs\": 6000,\n  \"om_escalation\": 0.06,\n  \"inverter_replacement_year\": null,\n  \"inverter_replacement_cost_rs\": 64000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
@@ -169,13 +211,152 @@
           "name": "Legacy alias: POST /roi-report",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/roi-report",
             "description": "Legacy alias for /api/v1/roi-report.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Compare & export",
+      "item": [
+        {
+          "name": "Compare three systems",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/compare",
+            "description": "Side-by-side comparison of 2-6 systems; returns rows plus best NPV/IRR/payback/net profit.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"systems\": [\n    {\n      \"city\": \"delhi\",\n      \"system_kwp\": 6.0,\n      \"install_cost_rs\": 270000,\n      \"monthly_usage_kwh\": 450\n    },\n    {\n      \"city\": \"mumbai\",\n      \"system_kwp\": 6.0,\n      \"install_cost_rs\": 270000,\n      \"monthly_usage_kwh\": 450\n    },\n    {\n      \"city\": \"delhi\",\n      \"system_kwp\": 8.0,\n      \"install_cost_rs\": 360000,\n      \"monthly_usage_kwh\": 600\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK with 3 comparisons', () => { pm.response.to.have.status(200); const d = pm.response.json(); pm.expect(d.count).to.eql(3); pm.expect(d.best).to.have.property('npv'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export ROI report as CSV",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/roi-export?format=csv",
+            "description": "Returns the 300-row monthly cash-flow CSV as an attachment; filename is also in X-Export-Filename.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 CSV attachment', () => { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('X-Export-Filename')).to.include('.csv'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export ROI report as Excel",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/roi-export?format=xlsx",
+            "description": "Multi-sheet workbook: Summary, Annual, Monthly, Export scenarios, Sensitivity tornado.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 XLSX attachment', () => { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('X-Export-Filename')).to.include('.xlsx'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "422 ? compare with only one system",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/compare",
+            "description": "Comparison requires 2-6 systems.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"systems\": [\n    {\n      \"city\": \"delhi\",\n      \"system_kwp\": 6.0,\n      \"install_cost_rs\": 270000,\n      \"monthly_usage_kwh\": 450\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         }
@@ -188,13 +369,22 @@
           "name": "422 — unknown city and zero size",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "Expect 422 with fields for both city and system_kwp. Legacy 'generic' is also rejected.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"atlantis\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "event": [
@@ -213,13 +403,22 @@
           "name": "422 — percent passed instead of fraction",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "tariff_escalation must be a fraction in [0, 0.25]; 2.0 is rejected instead of producing an overflow.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 6.0,\n  \"install_cost_rs\": 270000,\n  \"monthly_usage_kwh\": 450,\n  \"city\": \"delhi\",\n  \"tariff_escalation\": 2.0\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
@@ -227,13 +426,22 @@
           "name": "422 — missing and unknown fields",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "description": "Missing required fields, negative usage and an unknown field are all reported together.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"system_kwp\": 6.0,\n  \"monthly_usage_kwh\": -10,\n  \"city\": \"delhi\",\n  \"roof_colour\": \"red\"\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
@@ -241,12 +449,21 @@
           "name": "400 — malformed JSON",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "body": {
               "mode": "raw",
               "raw": "{ \"system_kwp\": 6.0, ",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
@@ -254,7 +471,12 @@
           "name": "415 — non-JSON Content-Type",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "text/plain" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/roi-report",
             "body": {
               "mode": "raw",

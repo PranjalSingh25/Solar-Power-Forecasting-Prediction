@@ -59,7 +59,7 @@ def test_postman_collection_only_calls_documented_routes():
     requests = list(walk(collection["item"]))
     assert len(requests) >= 10
     for name, req in requests:
-        path = req["url"].split("{{baseUrl}}", 1)[1]
+        path = req["url"].split("{{baseUrl}}", 1)[1].split("?", 1)[0]
         assert path in spec["paths"], f"{name}: undocumented path {path}"
         assert req["method"].lower() in spec["paths"][path], f"{name}: undocumented method"
 
@@ -73,3 +73,32 @@ def test_readme_links_exist():
     assert local, "README should link to local docs"
     for target in local:
         assert (ROOT / target).exists(), f"README link target missing: {target}"
+
+
+def test_stage56_help_lists_documented_finance_options():
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "stage56_financial_roi.py"), "--help"],
+        cwd=str(ROOT), capture_output=True, text=True, check=True,
+    )
+    text = proc.stdout
+    for flag in ("--city", "--kwp", "--install-cost", "--monthly-usage", "--monthly-profile",
+                 "--load-profile", "--export-rate", "--state-subsidy", "--net-metering-pct",
+                 "--tariff-escalation", "--discount-rate", "--horizon-years",
+                 "--degradation-rate", "--annual-om", "--om-escalation",
+                 "--inverter-replacement-year", "--inverter-replacement-cost",
+                 "--no-inverter-replacement", "--exact-sizing", "--export-csv",
+                 "--export-xlsx", "--no-plot"):
+        assert flag in text, f"stage56 --help is missing {flag}"
+
+
+def test_readme_python_claim_matches_ci():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert "Python-3.11" in readme, "README badge must match the tested Python version"
+    assert "Requires **Python 3.11+**" in readme
+    assert "3.10+" not in readme
+    # The workflow pins the version the README claims; keep them in sync.
+    assert "3.11" in workflow and "3.10" not in workflow
