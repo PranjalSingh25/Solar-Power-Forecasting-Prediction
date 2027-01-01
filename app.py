@@ -5,6 +5,7 @@ Canonical endpoints (v1):
     GET  /api/v1/sites       configured sites, coordinates, tariffs and export rates
     POST /api/v1/roi-report  validated ROI projection (JSON, includes sensitivity)
     POST /api/v1/compare     side-by-side comparison of 2-6 systems
+    POST /api/v1/compare-export  comparison CSV or Excel export of 1-12 systems
     POST /api/v1/roi-export  CSV or Excel export (?format=csv|xlsx)
     GET  /                   HTML dashboard (browser) or JSON index (API clients)
 
@@ -743,6 +744,8 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
   .hint {{ font-size:.78rem; color:var(--muted); margin-top:6px; }}
   .error {{ background:#fdecea; border:1px solid #f5b7b1; color:#922b21; border-radius:7px; padding:10px 12px;
             font-size:.88rem; margin-top:12px; white-space:pre-line; display:none; }}
+  .warnings {{ background:#fff8e6; border:1px solid #f0c36d; color:#7a4b00; border-radius:7px; padding:10px 12px;
+               font-size:.88rem; margin-top:12px; white-space:pre-line; display:none; }}
   .placeholder {{ color:var(--muted); font-size:.92rem; }}
   .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }}
   .kpi {{ background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:12px; }}
@@ -869,7 +872,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     <div id="placeholder" class="placeholder">Enter your system details and press <strong>Calculate ROI</strong>.</div>
     <div id="results" style="display:none">
       <div class="kpis" id="kpis"></div>
-      <div class="error" id="warnings-box" role="status"></div>
+      <div class="warnings" id="warnings-box" role="status"></div>
       <div class="actions">
         <button type="button" id="download-csv">Download CSV</button>
         <button type="button" id="download-xlsx">Download Excel</button>
@@ -1234,7 +1237,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         scenarios.map(s => s.case + " @ Rs " + s.export_rate_rs_per_kwh.toFixed(2)),
         {{ color: "#2e86c1", label: "NPV by export credit rate scenario" }}));
       document.getElementById("export-legend").textContent =
-        "Site export-rate band from config; monthly netting at retail is not modelled.";
+        "Low/base/high site export-rate band from config under this site's settlement mode.";
       scenarios.forEach(s => {{
         const tr = document.createElement("tr");
         [s.case, fmt(s.export_rate_rs_per_kwh, 2), s.payback_readable, fmt(s.npv_rs),
@@ -1312,6 +1315,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     const exportInfo = res.tariff_basis.export_credit || {{}};
     const settlement = res.tariff_basis.settlement || {{}};
     const stateSubsidy = sub.state_subsidy_rs || 0;
+    const subsidyBasis = sub.state_subsidy_basis || {{}};
     document.getElementById("assumptions").textContent =
       "Tariff basis: " + (res.tariff_basis.effective_from || "n/a") + " - " + (res.tariff_basis.source || "") +
       " (confidence: " + (res.tariff_basis.confidence || "unverified") + "). " +
@@ -1319,12 +1323,14 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       (settlement.surplus_treatment ? " / surplus " + settlement.surplus_treatment : "") +
       " (confidence: " + (settlement.confidence || "unverified") + "). " +
       "Export credit: Rs " + fmt(inp.export_rate_rs_per_kwh, 2) + "/kWh effective (" +
-      (exportInfo.basis || "site export rate") + "; eligibility " + fmt(inp.net_metering_pct * 100, 0) + "%). " +
+      (exportInfo.basis || "site export rate") + "; eligibility " + fmt(inp.net_metering_pct * 100, 0) +
+      "%; confidence: " + (exportInfo.confidence || "unverified") + "). " +
       (inp.horizon_years + " year horizon, " + fmt(inp.tariff_escalation * 100, 1) + "% tariff escalation, " +
        fmt(inp.discount_rate * 100, 1) + "% discount rate, " + fmt(inp.degradation_rate * 100, 1) +
        "%/yr degradation, load profile " + inp.load_profile + ", generation basis " +
        ((site.generation_basis || "reference_profile")) + ". " +
-       "PM Surya Ghar subsidy Rs " + fmt(sub.pm_surya_ghar_rs) + ", state subsidy Rs " + fmt(stateSubsidy) + ". " +
+       "PM Surya Ghar subsidy Rs " + fmt(sub.pm_surya_ghar_rs) + ", state subsidy Rs " + fmt(stateSubsidy) +
+       " (confidence: " + (subsidyBasis.confidence || "unverified") + "). " +
        "Estimates only - verify before investing.");
     placeholder.style.display = "none";
     results.style.display = "block";

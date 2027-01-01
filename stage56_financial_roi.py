@@ -186,7 +186,7 @@ def plot_roi(result: dict) -> Path:
         values = [s["npv_rs"] for s in scenarios]
         colors = ["#e67e22", "#2e86c1", "#27ae60"][:len(values)]
         ax.bar(labels, values, color=colors, alpha=0.88)
-        ax.set_title("Export Rate Sensitivity (25-yr NPV, Rs)")
+        ax.set_title(f"Export Rate Sensitivity ({res['horizon_years']}-yr NPV, Rs)")
         for i, v in enumerate(values):
             ax.text(i, v, f"{v / 1e5:.1f}L", ha="center", va="bottom", fontsize=9)
     else:
@@ -322,7 +322,9 @@ def print_summary(result: dict) -> None:
               f"ratio {site.get('dc_ac_ratio')})")
     print(f"  Install cost:          Rs {inp['install_cost_rs']:,.0f}")
     print(f"  PM Surya Ghar subsidy: Rs {sub['pm_surya_ghar_rs']:,.0f}")
-    print(f"  State subsidy:         Rs {sub['state_subsidy_rs']:,.0f}")
+    subsidy_basis = sub.get("state_subsidy_basis") or {}
+    print(f"  State subsidy:         Rs {sub['state_subsidy_rs']:,.0f} "
+          f"(confidence: {subsidy_basis.get('confidence', 'unverified')})")
     print(f"  Net investment:        Rs {sub['net_investment_rs']:,.0f}")
     print(f"  Monthly usage:         {inp['monthly_usage_kwh']:,.0f} kWh "
           f"(annual {inp['annual_usage_kwh']:,.0f} kWh; load profile {inp['load_profile']})")
@@ -442,6 +444,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.exact_sizing and args.auto_exact_sizing:
         parser.error("--exact-sizing and --auto-exact-sizing cannot be combined")
+    if (args.all_cities_csv is not None or args.all_cities_xlsx is not None) and not args.all_cities:
+        args.all_cities = True
 
     print("=== Stage 5+6: Financial Model & ROI Engine ===")
     interactive = args.kwp is None and not args.all_cities
@@ -492,6 +496,11 @@ def main(argv=None) -> int:
             except ResimulationUnavailable as exc:
                 print(f"ERROR [{key}]: {exc}", file=sys.stderr)
                 return 2
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                print(f"ERROR [{key}]: {exc}", file=sys.stderr)
+                return 1
+            for warning in projection.get("warnings", []):
+                print(f"  WARNING [{key}]: {warning.get('message', warning)}")
             rows.append(comparison_row(projection))
             row = rows[-1]
             print(f"  {key:12s} {row['system_kwp']:5.2f} kWp | payback {str(row['payback_readable']):>12s} | "
@@ -537,6 +546,9 @@ def main(argv=None) -> int:
     except ResimulationUnavailable as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print_summary(result)
     if not args.no_plot:
         path = plot_roi(result)

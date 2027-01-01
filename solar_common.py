@@ -5,11 +5,15 @@ Single source of truth for:
 - PM Surya Ghar subsidy slabs
 - state-specific slabbed energy charges (with usage-tier tables where the
   tariff schedule changes with total consumption, e.g. Telangana / Tamil Nadu)
-- per-site export credit rates (Rs/kWh) with low/base/high bands and sensitivity
-- state top-up subsidies (configurable, zero unless verified)
+- per-site export credit rates (Rs/kWh) with low/base/high bands, provenance and sensitivity
+- settlement modes (hourly/monthly/annual net metering, monthly net billing) and surplus
+  treatments (export rate, lapse, carry-forward)
+- tariff components (per-unit add-on, surcharge, FAC, duty, free units) and sourced ToU deltas
+- state top-up subsidies (configurable, zero unless verified) with provenance
 - robust monthly IRR (bisection with bracketing; never overflows)
 - hourly self-consumption split from a generation profile, monthly usage profile
   and named/custom 24-hour load shapes
+- historical weather-year outcome distribution (P10/P50/P90)
 - the monthly cash-flow projection shared by the CLI and the Flask API
 """
 from __future__ import annotations
@@ -515,6 +519,18 @@ def _resolve_export_credit(site: dict, export_rate_rs_per_kwh=_UNSET,
         effective_low = min(site_low * pct, effective)
         effective_high = max(site_high * pct, effective)
 
+    if overridden:
+        basis = "Request override (export_rate_rs_per_kwh), band anchored to site export rate"
+        source = "Request override (export_rate_rs_per_kwh)"
+        source_url = None
+        verified_on = None
+        confidence = "override"
+    else:
+        basis = cfg.get("basis", "Site export credit rate (indicative)")
+        source = cfg.get("source")
+        source_url = cfg.get("source_url")
+        verified_on = cfg.get("verified_on")
+        confidence = cfg.get("confidence", "unverified")
     return {
         "rate_rs_per_kwh": round(base_rate, 4),
         "low_rs_per_kwh": round(min(site_low, base_rate if overridden else site_low), 4),
@@ -523,8 +539,11 @@ def _resolve_export_credit(site: dict, export_rate_rs_per_kwh=_UNSET,
         "effective_rate_rs_per_kwh": round(effective, 4),
         "effective_low_rs_per_kwh": round(effective_low, 4),
         "effective_high_rs_per_kwh": round(effective_high, 4),
-        "basis": cfg.get("basis", "Site export credit rate (indicative)"),
-        "source": cfg.get("source"),
+        "basis": basis,
+        "source": source,
+        "source_url": source_url,
+        "verified_on": verified_on,
+        "confidence": confidence,
         "note": cfg.get("note"),
         "overridden": bool(overridden),
     }
@@ -554,10 +573,16 @@ def _resolve_settlement(site: dict) -> dict:
         if isinstance(settlement_month, bool) or not isinstance(settlement_month, int) \
                 or not 1 <= settlement_month <= 12:
             raise ValueError("settlement_month must be an integer between 1 and 12")
-    elif settlement_month is not None:
-        if isinstance(settlement_month, bool) or not isinstance(settlement_month, int) \
-                or not 1 <= settlement_month <= 12:
-            raise ValueError("settlement_month must be an integer between 1 and 12")
+    else:
+        if settlement_month is not None:
+            raise ValueError(
+                f"settlement_month is only supported for annual_net_metering, not '{mode}'"
+            )
+        if treatment != "export_rate":
+            raise ValueError(
+                f"surplus_treatment '{treatment}' is only supported for annual_net_metering; "
+                f"mode '{mode}' requires surplus_treatment 'export_rate'"
+            )
     return {
         "mode": mode,
         "settlement_month": settlement_month,
@@ -708,7 +733,19 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             sc_ratio[m] = 0.0 if gen_m <= 0 else min(1.0, usage_profile[m - 1] / gen_m)
 
     pm_subsidy = pm_surya_ghar_subsidy(system_kwp)
+    state_subsidy_overridden = state_subsidy_rs is not _UNSET and state_subsidy_rs is not None
     state_subsidy = _resolve_state_subsidy(site, system_kwp, state_subsidy_rs)
+    state_cfg = site.get("state_subsidy") if isinstance(site.get("state_subsidy"), dict) else {}
+    state_subsidy_basis = {
+        "source": "Request override (state_subsidy_rs)" if state_subsidy_overridden
+                  else state_cfg.get("source"),
+        "source_url": None if state_subsidy_overridden else state_cfg.get("source_url"),
+        "verified_on": None if state_subsidy_overridden else state_cfg.get("verified_on"),
+        "confidence": "override" if state_subsidy_overridden
+                      else state_cfg.get("confidence", "unverified"),
+        "note": state_cfg.get("note"),
+        "overridden": bool(state_subsidy_overridden),
+    }
     total_subsidy = pm_subsidy + state_subsidy
     net_cost = max(0.0, install_cost_rs - total_subsidy)
 
@@ -914,6 +951,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         "subsidy": {
             "pm_surya_ghar_rs": pm_subsidy,
             "state_subsidy_rs": round(state_subsidy, 2),
+            "state_subsidy_basis": state_subsidy_basis,
             "total_subsidy_rs": round(total_subsidy, 2),
             "net_investment_rs": round(net_cost, 2),
         },
@@ -950,7 +988,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         om_escalation=om_escalation, inverter_replacement_year=inverter_replacement_year,
         inverter_replacement_cost_rs=inverter_replacement_cost_rs,
         monthly_usage_profile_kwh=usage_profile, load_shape_hourly=load_shape,
-        state_subsidy_rs=state_subsidy,
+        state_subsidy_rs=state_subsidy if state_subsidy_overridden else _UNSET,
         export_rate_rs_per_kwh=export_info["rate_rs_per_kwh"],
         yearly_hourly_profiles=None,
         include_sensitivity=False,
@@ -1166,6 +1204,9 @@ def comparison_row(projection: dict) -> dict:
         "install_cost_rs": inp["install_cost_rs"],
         "monthly_usage_kwh": inp["monthly_usage_kwh"],
         "settlement_mode": inp.get("settlement_mode"),
+        "settlement_surplus_treatment": (
+            res.get("tariff_basis", {}).get("settlement", {}).get("surplus_treatment")
+        ),
         "export_rate_rs_per_kwh": inp["export_rate_rs_per_kwh"],
         "total_subsidy_rs": sub["total_subsidy_rs"],
         "net_investment_rs": sub["net_investment_rs"],
@@ -1183,6 +1224,7 @@ def comparison_row(projection: dict) -> dict:
         "exported_kwh": res["exported_kwh"],
         "retail_offset_kwh": res.get("retail_offset_kwh"),
         "credited_export_kwh": res.get("credited_export_kwh"),
+        "lapsed_kwh": res.get("lapsed_kwh"),
         "specific_yield_kwh_per_kwp": res["specific_yield_kwh_per_kwp"],
         "co2_saved_tonnes": res["co2_saved_tonnes"],
         "warnings": " | ".join(w.get("message", "") for w in projection.get("warnings", [])),

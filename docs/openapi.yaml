@@ -646,6 +646,9 @@ components:
       - high_rs_per_kwh
       - basis
       - source
+      - source_url
+      - verified_on
+      - confidence
       - note
       properties:
         rate_rs_per_kwh:
@@ -666,7 +669,7 @@ components:
           description: Policy/tariff-order source and date used to pick the rate.
         note:
           type: string
-          description: Caveats (e.g. DISCOM variation, netting not modelled).
+          description: Caveats (e.g. DISCOM variation, settlement-mode nuance).
         source_url:
           type: string
           description: URL of the source used to check the export rate.
@@ -685,6 +688,9 @@ components:
       - fixed_rs
       - rs_per_kwp
       - source
+      - source_url
+      - verified_on
+      - confidence
       - note
       properties:
         fixed_rs:
@@ -745,7 +751,8 @@ components:
           - export_rate
           - lapse
           - carry_forward
-          description: Treatment of leftover surplus at settlement.
+          description: Treatment of leftover surplus at annual settlement. Only export_rate is accepted for
+            non-annual modes, which also require settlement_month to be null.
         description:
           type: string
         source:
@@ -1495,6 +1502,29 @@ components:
         total_subsidy_rs:
           type: number
           example: 105000.0
+        state_subsidy_basis:
+          type: object
+          description: Provenance and confidence for the resolved state top-up (or request override).
+          properties:
+            source:
+              type: string
+              nullable: true
+            source_url:
+              type: string
+              nullable: true
+            verified_on:
+              type: string
+              nullable: true
+            confidence:
+              type: string
+              description: low/medium/high, unverified when not configured, or override when state_subsidy_rs was supplied.
+              example: low
+            note:
+              type: string
+              nullable: true
+            overridden:
+              type: boolean
+              example: false
     RoiResult:
       type: object
       required:
@@ -1521,32 +1551,32 @@ components:
           nullable: true
           description: First month index where cumulative net cash flow reaches net investment; null if not reached
             within the horizon.
-          example: 59
+          example: 51
         payback_years:
           type: number
           nullable: true
-          example: 4.92
+          example: 4.25
         payback_readable:
           type: string
-          example: 4 years 11 months
+          example: 4 years 3 months
         payback_discounted_years:
           type: number
           nullable: true
           description: Discounted payback in years; 0 when net investment is zero.
-          example: 5.83
+          example: 5.25
         net_profit_horizon_rs:
           type: number
           description: Cumulative net cash flow over the horizon minus net investment.
-          example: 1149833.0
+          example: 1350418.0
         npv_rs:
           type: number
           description: NPV of initial net investment and monthly net cash flows at the discount rate.
-          example: 377604.0
+          example: 460201.0
         irr_annual_pct:
           type: number
           nullable: true
           description: Annualised monthly IRR in percent; null when cash flows never change sign.
-          example: 24.47
+          example: 27.47
         horizon_years:
           type: integer
           example: 25
@@ -1602,8 +1632,8 @@ components:
           type: string
         net_metering_note:
           type: string
-          example: Exports credited at 80% of the consumer's blended effective tariff; fixed charges are not counted
-            as savings.
+          example: Settlement annual_net_metering; surplus credited at the site export rate, escalated with tariff escalation.
+            Fixed charges are not counted as savings.
         source_url:
           type: string
         verified_on:
@@ -1875,6 +1905,9 @@ components:
       - effective_high_rs_per_kwh
       - basis
       - source
+      - source_url
+      - verified_on
+      - confidence
       - note
       - overridden
       properties:
@@ -1904,6 +1937,23 @@ components:
           type: string
         source:
           type: string
+        source_url:
+          type: string
+          nullable: true
+          description: URL used to check the export rate.
+        verified_on:
+          type: string
+          nullable: true
+          description: ISO date the export rate was verified.
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          - unverified
+          - override
+          example: medium
         note:
           type: string
         overridden:
@@ -1932,20 +1982,20 @@ components:
         payback_month:
           type: integer
           nullable: true
-          example: 46
+          example: 51
         payback_readable:
           type: string
-          example: 3 years 10 months
+          example: 4 years 3 months
         npv_rs:
           type: number
-          example: 554394.0
+          example: 460201.0
         irr_annual_pct:
           type: number
           nullable: true
-          example: 32.11
+          example: 27.47
         net_profit_horizon_rs:
           type: number
-          example: 1576783.0
+          example: 1350418.0
     TornadoRow:
       type: object
       required:
@@ -2008,7 +2058,7 @@ components:
       properties:
         base_npv_rs:
           type: number
-          example: 554394.0
+          example: 460201.0
         export_compensation:
           type: object
           required:
@@ -2065,6 +2115,7 @@ components:
       - install_cost_rs
       - monthly_usage_kwh
       - settlement_mode
+      - settlement_surplus_treatment
       - export_rate_rs_per_kwh
       - total_subsidy_rs
       - net_investment_rs
@@ -2082,6 +2133,7 @@ components:
       - exported_kwh
       - retail_offset_kwh
       - credited_export_kwh
+      - lapsed_kwh
       - specific_yield_kwh_per_kwp
       - co2_saved_tonnes
       - warnings
@@ -2107,6 +2159,9 @@ components:
         settlement_mode:
           type: string
           example: annual_net_metering
+        settlement_surplus_treatment:
+          type: string
+          example: export_rate
         export_rate_rs_per_kwh:
           type: number
           example: 5.5
@@ -2119,17 +2174,17 @@ components:
         payback_month:
           type: integer
           nullable: true
-          example: 46
+          example: 51
         payback_readable:
           type: string
-          example: 3 years 10 months
+          example: 4 years 3 months
         payback_discounted_years:
           type: number
           nullable: true
-          example: 4.42
+          example: 5.25
         npv_rs:
           type: number
-          example: 554394.0
+          example: 460201.0
         npv_p10_rs:
           type: number
           nullable: true
@@ -2145,10 +2200,10 @@ components:
         irr_annual_pct:
           type: number
           nullable: true
-          example: 32.11
+          example: 27.47
         net_profit_horizon_rs:
           type: number
-          example: 1576783.0
+          example: 1350418.0
         total_kwh:
           type: number
           example: 187522.8
@@ -2164,6 +2219,9 @@ components:
         credited_export_kwh:
           type: number
           example: 51321.3
+        lapsed_kwh:
+          type: number
+          example: 0.0
         specific_yield_kwh_per_kwp:
           type: number
           example: 1326.8
@@ -2211,7 +2269,7 @@ components:
                   example: New Delhi 6 kWp
                 value:
                   type: number
-                  example: 554394.0
+                  example: 460201.0
             irr: *id001
             payback: *id001
             net_profit: *id001

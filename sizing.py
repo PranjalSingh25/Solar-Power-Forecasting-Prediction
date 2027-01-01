@@ -94,7 +94,7 @@ def load_or_resimulate_profile(city: str, system_kwp: float, config: dict | None
             key, config, temp_dir / f"{key}_hourly.csv", sim_meta,
             sites_dir=cache_dir, write_plot=False,
         )
-    except (KeyError, ValueError, OSError) as exc:
+    except Exception as exc:
         raise ResimulationUnavailable(f"Exact re-simulation failed for {key}: {exc}") from exc
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -125,6 +125,8 @@ def resolve_profile(city: str, system_kwp: float, config: dict | None = None,
     """
     config = config or load_config()
     key = city_key(city)
+    if exact_sizing and auto_exact_sizing:
+        raise ValueError("exact_sizing and auto_exact_sizing cannot both be true")
     if exact_sizing:
         return load_or_resimulate_profile(key, system_kwp, config, sites_dir, raw_dir), []
     if auto_exact_sizing:

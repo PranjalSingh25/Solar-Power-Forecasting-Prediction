@@ -121,6 +121,7 @@ def projection_xlsx(projection: dict) -> bytes:
     export_info = res["tariff_basis"].get("export_credit", {})
     settlement = res["tariff_basis"].get("settlement", {})
     tou = res["tariff_basis"].get("tou")
+    subsidy_basis = sub.get("state_subsidy_basis") or {}
     dist = (projection.get("yield_distribution") or {}).get("percentiles", {})
     npv_dist = dist.get("npv_rs", {})
 
@@ -133,6 +134,10 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Installed cost (Rs)", inp["install_cost_rs"]),
         ("PM Surya Ghar subsidy (Rs)", sub["pm_surya_ghar_rs"]),
         ("State subsidy (Rs)", sub["state_subsidy_rs"]),
+        ("State subsidy source", subsidy_basis.get("source") or ""),
+        ("State subsidy source URL", subsidy_basis.get("source_url") or ""),
+        ("State subsidy verified on", subsidy_basis.get("verified_on") or ""),
+        ("State subsidy confidence", subsidy_basis.get("confidence") or ""),
         ("Total subsidy (Rs)", sub["total_subsidy_rs"]),
         ("Net investment (Rs)", sub["net_investment_rs"]),
         ("Monthly usage baseline (kWh)", inp["monthly_usage_kwh"]),
@@ -185,7 +190,8 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Fuel adjustment (Rs/kWh)", res["tariff_basis"].get("fac_rs_per_kwh", 0.0)),
         ("Electricity duty (%)", res["tariff_basis"].get("duty_pct", 0.0) * 100),
         ("Free units (kWh/month)", res["tariff_basis"].get("free_units_kwh", 0.0)),
-        ("ToU schedule", (tou or {}).get("note") or ("Not applied (no sourced schedule for this site)" if not tou else "")),
+        ("ToU schedule", (tou or {}).get("note") or (tou or {}).get("source")
+         or ("Not applied (no sourced schedule for this site)" if not tou else "")),
         ("Export note", res["tariff_basis"].get("net_metering_note") or ""),
         ("Warnings", " | ".join(w.get("message", "") for w in projection.get("warnings", []))),
         ("Disclaimer", "Indicative estimate only. Verify tariffs, export rules and site conditions before investing."),
@@ -248,8 +254,12 @@ def projection_xlsx(projection: dict) -> bytes:
               o["net_profit_horizon_rs"], o["total_kwh"], o["specific_yield_kwh_per_kwp"]]
              for o in dist.get("outcomes", [])],
         )
+    else:
+        write_rows(ws, ["Note"], [["No historical-year profiles were supplied for this projection."]])
+
+    ws2 = wb.create_sheet("Yield percentiles")
+    if dist:
         pct = dist.get("percentiles", {})
-        ws2 = wb.create_sheet("Yield percentiles")
         write_rows(
             ws2,
             ["Metric", "P10", "P50", "P90"],
@@ -257,7 +267,7 @@ def projection_xlsx(projection: dict) -> bytes:
              for name, vals in pct.items()],
         )
     else:
-        write_rows(ws, ["Note"], [["No historical-year profiles were supplied for this projection."]])
+        write_rows(ws2, ["Note"], [["No historical-year percentiles for this projection."]])
 
     buf = io.BytesIO()
     wb.save(buf)
