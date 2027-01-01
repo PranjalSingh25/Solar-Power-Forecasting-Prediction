@@ -24,19 +24,25 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request
 
-from reporting import export_bytes, export_filename
-from sizing import ResimulationUnavailable, load_or_resimulate_profile
+from reporting import (
+    comparison_bytes,
+    comparison_filename,
+    export_bytes,
+    export_filename,
+)
+from sizing import ResimulationUnavailable, resolve_profile
 from solar_common import (
     BASE_DIR,
     _UNSET,
+    _resolve_settlement,
     city_key,
+    comparison_row,
     load_config,
-    load_site_profile,
     project_system,
     sites_dir_default,
 )
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 
@@ -72,10 +78,11 @@ OPTIONAL_FIELDS = (
     "monthly_usage_profile_kwh",
     "load_shape_hourly",
     "exact_sizing",
+    "auto_exact_sizing",
 )
 _ALLOWED_FIELDS = set(REQUIRED_FIELDS) | set(OPTIONAL_FIELDS)
 _NON_NUMERIC_FIELDS = {"city", "load_profile", "monthly_usage_profile_kwh", "load_shape_hourly",
-                       "exact_sizing"}
+                       "exact_sizing", "auto_exact_sizing"}
 
 # (min, max, integer, allow_null)
 _LIMITS = {
@@ -234,6 +241,19 @@ def validate_payload(body) -> tuple[dict | None, list[dict]]:
         else:
             clean["exact_sizing"] = val
 
+    if "auto_exact_sizing" in body and body["auto_exact_sizing"] is not None:
+        val = body["auto_exact_sizing"]
+        if not isinstance(val, bool):
+            errors.append({"field": "auto_exact_sizing", "message": "Must be true or false"})
+        else:
+            clean["auto_exact_sizing"] = val
+
+    if clean.get("exact_sizing") and clean.get("auto_exact_sizing"):
+        errors.append({
+            "field": "exact_sizing",
+            "message": "exact_sizing and auto_exact_sizing cannot both be true",
+        })
+
     if errors:
         return None, errors
     return clean, []
@@ -260,6 +280,7 @@ def _profile_status() -> dict:
 
 def _site_payload(key: str, site: dict, ready: list[str]) -> dict:
     tariff = site["tariff"]
+    tou = tariff.get("tou")
     return {
         "city": key,
         "name": site.get("name", key.title()),
@@ -274,13 +295,21 @@ def _site_payload(key: str, site: dict, ready: list[str]) -> dict:
         "tariff": {
             "effective_from": tariff.get("effective_from"),
             "source": tariff.get("source"),
+            "source_url": tariff.get("source_url"),
+            "verified_on": tariff.get("verified_on"),
+            "confidence": tariff.get("confidence", "unverified"),
             "note": tariff.get("note"),
             "per_unit_addon_rs": tariff.get("per_unit_addon", 0.0),
             "surcharge_pct": tariff.get("surcharge_pct", 0.0),
+            "fac_rs_per_kwh": tariff.get("fac_rs_per_kwh", 0.0),
+            "duty_pct": tariff.get("duty_pct", 0.0),
+            "free_units_kwh": tariff.get("free_units_kwh", 0.0),
             "fixed_charge_rs_per_kw_month": tariff.get("fixed_charge_rs_per_kw_month", 0.0),
             "slabs": tariff.get("usage_tiers") or tariff.get("slabs", []),
             "usage_tiers": tariff.get("usage_tiers"),
+            "tou": tou if isinstance(tou, dict) and tou.get("enabled") else None,
         },
+        "settlement": _resolve_settlement(site),
         "export_credit": site.get("export_credit", {}),
         "state_subsidy": site.get("state_subsidy", {}),
     }
@@ -316,21 +345,26 @@ def _sites_payload() -> dict:
             "state_subsidy_rs": 0.0,
         },
         "disclaimer": (
-            "Indicative estimates. Export credit rates are indicative surplus-settlement/buy-back values; "
-            "within-month retail netting and banking are not modelled (so export-heavy cases are conservative "
-            "where netting applies). Tariffs exclude local FPPAS/FAC adjustments, electricity duty, meter rent "
-            "and conditional state top-ups unless noted. Verify against your latest bill and DISCOM order."
+            "Indicative estimates. Settlement mode, export rates, tariff components and any ToU schedule come "
+            "from the dated/flagged config blocks with source URLs and confidence levels; check those caveats. "
+            "Low-confidence or secondary-source values may change; some conditional state top-ups, free-unit "
+            "schemes, FAC/FPPAS and meter rent remain excluded unless noted in the site's tariff block. "
+            "Historical-year distributions describe weather-year variability, not a forecast."
         ),
     }
 
 
-def _run_roi(clean: dict, include_sensitivity: bool = True) -> dict:
+def _run_roi(clean: dict, include_sensitivity: bool = True,
+             include_historical_distribution: bool = True) -> dict:
     """Run the shared projection for a validated payload."""
     city = clean["city"]
-    if clean.get("exact_sizing"):
-        profile = load_or_resimulate_profile(city, clean["system_kwp"], CONFIG)
-    else:
-        profile = load_site_profile(city)
+    profile, sizing_warnings = resolve_profile(
+        city,
+        clean["system_kwp"],
+        CONFIG,
+        exact_sizing=bool(clean.get("exact_sizing")),
+        auto_exact_sizing=bool(clean.get("auto_exact_sizing")),
+    )
     kwargs = {
         "config": CONFIG,
         "city": city,
@@ -339,42 +373,22 @@ def _run_roi(clean: dict, include_sensitivity: bool = True) -> dict:
         "monthly_usage_kwh": clean["monthly_usage_kwh"],
         "monthly_profile": profile["monthly"],
         "hourly_kwh_per_kwp": profile["hourly"],
+        "yearly_hourly_profiles": profile.get("yearly_hourly"),
         "site_meta": profile["meta"],
         "include_sensitivity": include_sensitivity,
+        "include_historical_distribution": include_historical_distribution,
     }
     for field in OPTIONAL_FIELDS:
-        if field in clean and field != "exact_sizing":
+        if field in clean and field not in ("exact_sizing", "auto_exact_sizing"):
             kwargs[field] = clean[field]
-    return project_system(**kwargs)
+    projection = project_system(**kwargs)
+    if sizing_warnings:
+        projection["warnings"] = list(projection.get("warnings", [])) + sizing_warnings
+    return projection
 
 
 def _comparison_row(projection: dict) -> dict:
-    inp = projection["input"]
-    res = projection["result"]
-    sub = projection["subsidy"]
-    site = inp["site"]
-    return {
-        "label": f"{site.get('name', inp['city'].title())} {inp['system_kwp']:g} kWp",
-        "city": inp["city"],
-        "name": site.get("name"),
-        "system_kwp": inp["system_kwp"],
-        "install_cost_rs": inp["install_cost_rs"],
-        "monthly_usage_kwh": inp["monthly_usage_kwh"],
-        "export_rate_rs_per_kwh": inp["export_rate_rs_per_kwh"],
-        "total_subsidy_rs": sub["total_subsidy_rs"],
-        "net_investment_rs": sub["net_investment_rs"],
-        "payback_month": res["payback_month"],
-        "payback_readable": res["payback_readable"],
-        "payback_discounted_years": res["payback_discounted_years"],
-        "npv_rs": res["npv_rs"],
-        "irr_annual_pct": res["irr_annual_pct"],
-        "net_profit_horizon_rs": res["net_profit_horizon_rs"],
-        "total_kwh": res["total_kwh"],
-        "self_consumed_kwh": res["self_consumed_kwh"],
-        "exported_kwh": res["exported_kwh"],
-        "specific_yield_kwh_per_kwp": res["specific_yield_kwh_per_kwp"],
-        "co2_saved_tonnes": res["co2_saved_tonnes"],
-    }
+    return comparison_row(projection)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -442,40 +456,62 @@ def roi_report():
     return jsonify(result)
 
 
-@app.route("/api/v1/compare", methods=["POST"])
-def compare():
+def _read_json_body():
     if not request.is_json:
-        return _error_response(415, "Content-Type must be application/json")
+        return None, _error_response(415, "Content-Type must be application/json")
     try:
         body = request.get_json(silent=True)
     except Exception:
         body = None
     if body is None:
-        return _error_response(400, "Request body is not valid JSON")
-    if not isinstance(body, dict):
-        return _error_response(422, "Validation failed", [{"field": "body", "message": "Request body must be a JSON object"}])
+        return None, _error_response(400, "Request body is not valid JSON")
+    return body, None
 
+
+def _validate_systems_body(body, *, min_systems: int, max_systems: int):
+    if not isinstance(body, dict):
+        return None, [{"field": "body", "message": "Request body must be a JSON object"}]
     unknown = [k for k in body if k != "systems"]
     errors: list[dict] = [{"field": k, "message": "Unknown field"} for k in unknown]
     systems = body.get("systems")
     if not isinstance(systems, list):
-        errors.append({"field": "systems", "message": "systems must be a list of 2 to 6 ROI requests"})
-    elif not 2 <= len(systems) <= 6:
-        errors.append({"field": "systems", "message": "systems must contain between 2 and 6 ROI requests"})
+        errors.append({
+            "field": "systems",
+            "message": f"systems must be a list of {min_systems} to {max_systems} ROI requests",
+        })
+    elif not min_systems <= len(systems) <= max_systems:
+        errors.append({
+            "field": "systems",
+            "message": f"systems must contain between {min_systems} and {max_systems} ROI requests",
+        })
     else:
         for idx, item in enumerate(systems):
             _, item_errors = validate_payload(item)
             for err in item_errors:
                 errors.append({"field": f"systems[{idx}].{err['field']}", "message": err["message"]})
+    return systems, errors
+
+
+def _run_comparison_rows(systems: list) -> list[dict]:
+    rows = []
+    for item in systems:
+        clean, _ = validate_payload(item)
+        projection = _run_roi(clean, include_sensitivity=False)
+        rows.append(_comparison_row(projection))
+    return rows
+
+
+@app.route("/api/v1/compare", methods=["POST"])
+def compare():
+    body, err = _read_json_body()
+    if err is not None:
+        return err
+    systems, errors = _validate_systems_body(body, min_systems=2, max_systems=6)
     if errors:
         return _error_response(422, "Validation failed", errors)
 
-    rows = []
     try:
-        for item in systems:
-            clean, _ = validate_payload(item)
-            projection = _run_roi(clean, include_sensitivity=False)
-            rows.append(_comparison_row(projection))
+        rows = _run_comparison_rows(systems)
     except ResimulationUnavailable as exc:
         log.warning("Exact re-simulation unavailable in compare: %s", exc)
         return _error_response(503, str(exc))
@@ -507,6 +543,41 @@ def compare():
             "Costs are passed explicitly per system; no automatic cost-per-kWp scaling is applied."
         ),
     })
+
+
+@app.route("/api/v1/compare-export", methods=["POST"])
+def compare_export():
+    fmt = (request.args.get("format") or "csv").strip().lower()
+    if fmt == "excel":
+        fmt = "xlsx"
+    if fmt not in ("csv", "xlsx"):
+        return _error_response(422, "Validation failed",
+                               [{"field": "format", "message": "format must be csv or xlsx"}])
+    body, err = _read_json_body()
+    if err is not None:
+        return err
+    systems, errors = _validate_systems_body(body, min_systems=1, max_systems=12)
+    if errors:
+        return _error_response(422, "Validation failed", errors)
+
+    try:
+        rows = _run_comparison_rows(systems)
+        content, mimetype, ext = comparison_bytes(rows, fmt)
+    except ResimulationUnavailable as exc:
+        log.warning("Exact re-simulation unavailable in compare export: %s", exc)
+        return _error_response(503, str(exc))
+    except FileNotFoundError as exc:
+        log.warning("Compare export used a city with missing profile: %s", exc)
+        return _error_response(503, "No generation profile is available for one of the requested cities yet.")
+    except Exception:
+        log.exception("Comparison export failed for payload: %s", body)
+        return _error_response(500, "Internal ROI calculation error")
+
+    filename = comparison_filename(rows, ext)
+    resp = Response(content, mimetype=mimetype)
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    resp.headers["X-Export-Filename"] = filename
+    return resp
 
 
 @app.route("/api/v1/roi-export", methods=["POST"])
@@ -573,6 +644,7 @@ def root():
                 "POST /api/v1/roi-report": "Validated ROI projection (JSON, includes sensitivity)",
                 "POST /api/v1/compare": "Side-by-side comparison of 2-6 systems",
                 "POST /api/v1/roi-export": "CSV or Excel export (?format=csv|xlsx)",
+                "POST /api/v1/compare-export": "Comparison CSV or Excel export for 1-12 systems (?format=csv|xlsx)",
                 "GET  /": "HTML dashboard (Accept: text/html) or this JSON index",
             },
             "aliases": {
@@ -587,11 +659,14 @@ def root():
     site_option_parts = []
     for k, v in CONFIG["sites"].items():
         ec = v.get("export_credit", {})
+        settlement = v.get("settlement", {}) or {}
         attrs = {
             "value": k,
             "data-export-rate": ec.get("rate_rs_per_kwh", 0),
             "data-export-low": ec.get("low_rs_per_kwh", ec.get("rate_rs_per_kwh", 0)),
             "data-export-high": ec.get("high_rs_per_kwh", ec.get("rate_rs_per_kwh", 0)),
+            "data-settlement": settlement.get("mode", ""),
+            "data-confidence": ec.get("confidence", "unverified"),
             "data-discom": v.get("discom", ""),
         }
         attr_text = " ".join(
@@ -772,11 +847,16 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="hint">Leave blank to use the average monthly use in every month. Enter 12 comma-separated values to vary seasonally.</div>
         <label class="check" for="exact_sizing">
           <input id="exact_sizing" type="checkbox">
-          <span>Re-simulate PV for this kWp with auto-sized inverter clipping (needs Stage 1 raw weather; slower, cached)</span>
+          <span>Re-simulate PV for this kWp with auto-sized inverter clipping (needs Stage 1 raw weather; slower, cached; returns an error if raw weather is missing)</span>
+        </label>
+        <label class="check" for="auto_exact_sizing">
+          <input id="auto_exact_sizing" type="checkbox">
+          <span>Auto exact sizing: re-simulate when raw weather is cached, otherwise fall back to linear scaling with a visible warning</span>
         </label>
         <div class="hint">Leave annual O&amp;M blank to use Rs {default_om_per_kwp} per kWp per year from config.
           Export rate override and state top-up are blank by default: the city's configured export rate and state subsidy are used.
-          Exports are valued at the Rs/kWh export rate, not a percentage of retail tariff.</div>
+          Exports are valued at the Rs/kWh export rate, not a percentage of retail tariff; settlement (monthly/annual netting,
+          net billing or carry-forward) follows the city's sourced config block.</div>
       </details>
 
       <button type="submit" id="submit-btn">Calculate ROI</button>
@@ -789,6 +869,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     <div id="placeholder" class="placeholder">Enter your system details and press <strong>Calculate ROI</strong>.</div>
     <div id="results" style="display:none">
       <div class="kpis" id="kpis"></div>
+      <div class="error" id="warnings-box" role="status"></div>
       <div class="actions">
         <button type="button" id="download-csv">Download CSV</button>
         <button type="button" id="download-xlsx">Download Excel</button>
@@ -816,6 +897,20 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="chart-title">NPV sensitivity tornado &mdash; one driver at a time (Rs)</div>
           <div id="tornado-chart"></div>
           <div class="legend" id="tornado-note"></div>
+        </div>
+        <div>
+          <div class="chart-title">Historical weather-year specific yield (kWh/kWp/yr)</div>
+          <div id="distribution-chart"></div>
+          <div class="legend" id="distribution-note"></div>
+        </div>
+      </div>
+      <div style="margin-top:16px">
+        <div class="chart-title">Historical-year outcome distribution (P10 / P50 / P90; base case remains multi-year climatology)</div>
+        <div style="overflow-x:auto">
+          <table id="distribution-table">
+            <thead><tr><th>Metric</th><th class="num">P10</th><th class="num">P50</th><th class="num">P90</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
       <div style="margin-top:16px">
@@ -848,6 +943,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
               <th class="num">Net profit Rs</th></tr></thead>
             <tbody></tbody>
           </table>
+        </div>
+        <div class="actions">
+          <button type="button" id="compare-download-csv">Download comparison CSV</button>
+          <button type="button" id="compare-download-xlsx">Download comparison Excel</button>
         </div>
         <div class="legend" id="comparison-note"></div>
       </div>
@@ -888,8 +987,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     const low = Number(opt.dataset.exportLow || rate);
     const high = Number(opt.dataset.exportHigh || rate);
     const discom = opt.dataset.discom ? " (" + opt.dataset.discom + ")" : "";
-    exportHint.textContent = opt.textContent + discom + ": exports credited at Rs " + rate.toFixed(2) +
-      "/kWh base (low Rs " + low.toFixed(2) + ", high Rs " + high.toFixed(2) + ").";
+    const mode = opt.dataset.settlement ? opt.dataset.settlement.replace(/_/g, " ") : "settlement mode";
+    const conf = opt.dataset.confidence ? " Confidence: " + opt.dataset.confidence + "." : "";
+    exportHint.textContent = opt.textContent + discom + ": " + mode + "; exports credited at Rs " + rate.toFixed(2) +
+      "/kWh base (low Rs " + low.toFixed(2) + ", high Rs " + high.toFixed(2) + ")." + conf;
   }}
   citySelect.addEventListener("change", updateExportHint);
   updateExportHint();
@@ -1087,6 +1188,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     const res = data.result, sub = data.subsidy, inp = data.input, site = inp.site;
     const kpis = document.getElementById("kpis");
     kpis.textContent = "";
+    const warnBox = document.getElementById("warnings-box");
+    const warnings = data.warnings || [];
+    warnBox.textContent = warnings.map(w => w.message || String(w)).join("\\n");
+    warnBox.style.display = warnings.length ? "block" : "none";
     kpis.appendChild(kpi("Payback", res.payback_readable, res.payback_month ? "warn" : ""));
     kpis.appendChild(kpi("Net profit (" + res.horizon_years + " yr)", "Rs " + fmt(res.net_profit_horizon_rs), res.net_profit_horizon_rs > 0 ? "good" : ""));
     kpis.appendChild(kpi("NPV @ " + fmt(inp.discount_rate * 100, 1) + "%", "Rs " + fmt(res.npv_rs), res.npv_rs > 0 ? "good" : ""));
@@ -1152,6 +1257,36 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       tornadoBox.appendChild(el("div", "placeholder", "Sensitivity not available."));
     }}
 
+    const dist = data.yield_distribution || null;
+    const distBox = document.getElementById("distribution-chart");
+    const distTbody = document.querySelector("#distribution-table tbody");
+    distBox.textContent = "";
+    distTbody.textContent = "";
+    if (dist && (dist.outcomes || []).length) {{
+      distBox.appendChild(svgBarChart(
+        dist.outcomes.map(o => Math.max(o.specific_yield_kwh_per_kwp || 0, 0)),
+        dist.outcomes.map(o => String(o.year)),
+        {{ color: "#8e6bbf", label: "Specific yield by historical weather year" }}));
+      document.getElementById("distribution-note").textContent = dist.note || "";
+      const pct = dist.percentiles || {{}};
+      const labels = {{
+        npv_rs: "NPV Rs", payback_month: "Payback months", irr_annual_pct: "IRR %",
+        net_profit_horizon_rs: "Net profit Rs", total_kwh: "Total kWh",
+        specific_yield_kwh_per_kwp: "Specific yield kWh/kWp/yr"
+      }};
+      Object.keys(labels).forEach(key => {{
+        const v = pct[key]; if (!v) return;
+        const tr = document.createElement("tr");
+        [labels[key], fmt(v.p10, 1), fmt(v.p50, 1), fmt(v.p90, 1)].forEach((val, i) => {{
+          tr.appendChild(el("td", i === 0 ? "" : "num", val));
+        }});
+        distTbody.appendChild(tr);
+      }});
+    }} else {{
+      distBox.appendChild(el("div", "placeholder", "No historical-year profiles available."));
+      document.getElementById("distribution-note").textContent = "";
+    }}
+
     const byYear = new Map();
     cf.forEach(r => {{
       let y = byYear.get(r.year);
@@ -1175,9 +1310,14 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     pill.textContent = site.name + (site.discom ? " - " + site.discom : "");
     pill.style.display = "inline-block";
     const exportInfo = res.tariff_basis.export_credit || {{}};
+    const settlement = res.tariff_basis.settlement || {{}};
     const stateSubsidy = sub.state_subsidy_rs || 0;
     document.getElementById("assumptions").textContent =
-      "Tariff basis: " + (res.tariff_basis.effective_from || "n/a") + " - " + (res.tariff_basis.source || "") + ". " +
+      "Tariff basis: " + (res.tariff_basis.effective_from || "n/a") + " - " + (res.tariff_basis.source || "") +
+      " (confidence: " + (res.tariff_basis.confidence || "unverified") + "). " +
+      "Settlement: " + (settlement.mode || inp.settlement_mode || "n/a") +
+      (settlement.surplus_treatment ? " / surplus " + settlement.surplus_treatment : "") +
+      " (confidence: " + (settlement.confidence || "unverified") + "). " +
       "Export credit: Rs " + fmt(inp.export_rate_rs_per_kwh, 2) + "/kWh effective (" +
       (exportInfo.basis || "site export rate") + "; eligibility " + fmt(inp.net_metering_pct * 100, 0) + "%). " +
       (inp.horizon_years + " year horizon, " + fmt(inp.tariff_escalation * 100, 1) + "% tariff escalation, " +
@@ -1242,6 +1382,37 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
   }});
   document.getElementById("download-xlsx").addEventListener("click", function () {{
     downloadExport("xlsx");
+  }});
+  async function downloadComparison(fmt) {{
+    if (savedSystems.length < 1) return;
+    showCompareError("");
+    try {{
+      const resp = await fetch("/api/v1/compare-export?format=" + fmt, {{
+        method: "POST", headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ systems: savedSystems }})
+      }});
+      if (!resp.ok) {{
+        let data = {{}};
+        try {{ data = await resp.json(); }} catch (err) {{}}
+        showCompareError(data.error || ("Comparison export failed with status " + resp.status));
+        return;
+      }}
+      const blob = await resp.blob();
+      const filename = resp.headers.get("X-Export-Filename") || ("solar_comparison." + fmt);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () {{ URL.revokeObjectURL(url); }}, 1000);
+    }} catch (err) {{
+      showCompareError("Comparison export failed: " + err.message);
+    }}
+  }}
+  document.getElementById("compare-download-csv").addEventListener("click", function () {{
+    downloadComparison("csv");
+  }});
+  document.getElementById("compare-download-xlsx").addEventListener("click", function () {{
+    downloadComparison("xlsx");
   }});
   document.getElementById("add-compare").addEventListener("click", function () {{
     if (!lastPayload) return;
@@ -1317,6 +1488,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     const dg = num("degradation_rate_pct"); if (dg !== null) payload.degradation_rate = dg / 100;
     const om = num("annual_om_rs"); if (om !== null) payload.annual_om_rs = om;
     if (document.getElementById("exact_sizing").checked) payload.exact_sizing = true;
+    if (document.getElementById("auto_exact_sizing").checked) payload.auto_exact_sizing = true;
 
     btn.disabled = true; btn.textContent = "Calculating...";
     try {{

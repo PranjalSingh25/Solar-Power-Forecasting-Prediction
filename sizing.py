@@ -101,3 +101,43 @@ def load_or_resimulate_profile(city: str, system_kwp: float, config: dict | None
 
     profile = load_site_profile(key, cache_dir)
     return profile
+
+
+def raw_weather_available(city: str, raw_dir: str | Path | None = None) -> bool:
+    """Whether cached Stage 1 raw weather exists for ``city``."""
+    import stage2_simulate_pv as stage2
+
+    key = city_key(city)
+    raw_root = Path(raw_dir) if raw_dir else Path(stage2.RAW_DIR)
+    return (raw_root / f"{key}_hourly.csv").exists() and (raw_root / f"{key}_meta.json").exists()
+
+
+def resolve_profile(city: str, system_kwp: float, config: dict | None = None,
+                    sites_dir: str | Path | None = None,
+                    raw_dir: str | Path | None = None, *,
+                    exact_sizing: bool = False,
+                    auto_exact_sizing: bool = False) -> tuple[dict, list[dict]]:
+    """Load the reference profile or (auto-)resimulate it.
+
+    Returns ``(profile, warnings)``. Explicit ``exact_sizing`` still raises
+    ``ResimulationUnavailable`` when raw weather is missing; ``auto_exact_sizing``
+    falls back to the reference profile with a visible warning.
+    """
+    config = config or load_config()
+    key = city_key(city)
+    if exact_sizing:
+        return load_or_resimulate_profile(key, system_kwp, config, sites_dir, raw_dir), []
+    if auto_exact_sizing:
+        try:
+            return load_or_resimulate_profile(key, system_kwp, config, sites_dir, raw_dir), []
+        except ResimulationUnavailable as exc:
+            profile = load_site_profile(key, sites_dir)
+            warning = {
+                "code": "exact_sizing_fallback",
+                "message": (
+                    f"Auto exact sizing could not run for {key} ({exc}). "
+                    "Fell back to the site reference profile scaled linearly."
+                ),
+            }
+            return profile, [warning]
+    return load_site_profile(key, sites_dir), []

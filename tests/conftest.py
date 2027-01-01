@@ -39,9 +39,7 @@ def _hourly_shape_for_month(month: int) -> np.ndarray:
     return shape
 
 
-def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: float) -> None:
-    monthly_kwh = _BASE_MONTHLY * factor
-    year = 2023
+def _synthetic_hourly(year: int, monthly_kwh: np.ndarray) -> tuple[pd.DatetimeIndex, np.ndarray]:
     idx = pd.date_range(f"{year}-01-01 00:00:00", f"{year}-12-31 23:00:00", freq="h")
     hourly = np.zeros(len(idx), dtype=float)
     for mo in range(1, 13):
@@ -52,12 +50,31 @@ def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: flo
         if raw.sum() > 0:
             hourly[mask] = raw / raw.sum() * monthly_kwh[mo - 1]
     assert abs(hourly.sum() - monthly_kwh.sum()) < 1e-6
+    return idx, hourly
+
+
+def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: float) -> None:
+    monthly_kwh = _BASE_MONTHLY * factor
+    year = 2023
+    idx, hourly = _synthetic_hourly(year, monthly_kwh)
 
     hourly_file = f"{city}_hourly_1kwp.csv.gz"
     pd.DataFrame({
         "timestamp": idx.strftime("%Y-%m-%d %H:%M:%S"),
         "kwh_per_kwp": np.round(hourly, 6),
     }).to_csv(sites_dir / hourly_file, index=False, compression="gzip")
+
+    yearly_frames = []
+    for yr, yr_factor in ((2021, 0.94), (2022, 0.97), (2023, 1.0)):
+        y_idx, y_hourly = _synthetic_hourly(yr, monthly_kwh * yr_factor)
+        yearly_frames.append(pd.DataFrame({
+            "timestamp": y_idx.strftime("%Y-%m-%d %H:%M:%S"),
+            "kwh_per_kwp": np.round(y_hourly, 6),
+        }))
+    yearly_file = f"{city}_hourly_1kwp_by_year.csv.gz"
+    pd.concat(yearly_frames, ignore_index=True).to_csv(
+        sites_dir / yearly_file, index=False, compression="gzip"
+    )
 
     profile = [
         {
@@ -97,6 +114,7 @@ def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: flo
         "monthly_profile": profile,
         "representative_year": year,
         "hourly_profile_file": hourly_file,
+        "yearly_hourly_file": yearly_file,
         "degradation_rate_per_year": 0.005,
         "generated_at": "2026-01-01T00:00:00+00:00",
     }

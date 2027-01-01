@@ -178,6 +178,22 @@ def profile_from_processed(city: str, config: dict, processed_csv: Path, sim_met
         sdir / hourly_file, index=False, compression="gzip"
     )
 
+    # Persist every complete historical year's hourly per-kWp profile so the
+    # finance engine can compute per-weather-year outcome distributions.
+    yearly_file = f"{key}_hourly_1kwp_by_year.csv.gz"
+    pd.DataFrame({
+        "timestamp": hourly_kwh_per_kwp.index.strftime("%Y-%m-%d %H:%M:%S"),
+        "kwh_per_kwp": np.round(hourly_kwh_per_kwp.to_numpy(dtype=float), 6),
+    }).to_csv(sdir / yearly_file, index=False, compression="gzip")
+    by_year_monthly = {
+        str(int(year)): {
+            str(int(mo)): round(float(pivot.loc[year, mo]), 2)
+            for mo in range(1, 13)
+            if mo in pivot.columns and pd.notna(pivot.loc[year, mo])
+        }
+        for year in pivot.index
+    }
+
     fc_cfg = config.get("forecast", {})
     layout_mode = sim_meta["system"].get("layout_mode", "configured")
     meta = {
@@ -210,9 +226,11 @@ def profile_from_processed(city: str, config: dict, processed_csv: Path, sim_met
         "p50_annual_kwh_per_kwp": round(median_annual, 1),
         "p90_annual_kwh_per_kwp": round(float(np.percentile(annual.values, 90)), 1),
         "by_year_kwh_per_kwp": {str(int(y)): round(float(v), 1) for y, v in annual.items()},
+        "by_year_monthly_kwh_per_kwp": by_year_monthly,
         "monthly_profile": profile_rows,
         "representative_year": rep_year,
         "hourly_profile_file": hourly_file,
+        "yearly_hourly_file": yearly_file,
         "degradation_rate_per_year": float(fc_cfg.get("degradation_rate_per_year", 0.005)),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

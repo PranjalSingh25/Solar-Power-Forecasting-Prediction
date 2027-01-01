@@ -29,6 +29,32 @@ MONTHS_PER_YEAR = 12
 CO2_KG_PER_KWH = 0.82  # CEA India grid emission factor (indicative)
 _UNSET = object()
 
+SETTLEMENT_MODES = {
+    "hourly_net_metering",
+    "monthly_net_metering",
+    "annual_net_metering",
+    "monthly_net_billing",
+}
+SETTLEMENT_TREATMENTS = {"export_rate", "lapse", "carry_forward"}
+SETTLEMENT_DESCRIPTIONS = {
+    "hourly_net_metering": (
+        "Instantaneous self-consumption offsets retail imports; all exported kWh are credited "
+        "at the site export rate."
+    ),
+    "monthly_net_metering": (
+        "Exports first offset remaining usage within the calendar month at retail slabs; only "
+        "surplus after monthly netting is credited at the site export rate."
+    ),
+    "annual_net_metering": (
+        "Exports are banked and drawn against later imports within the financial year; leftover "
+        "surplus at the settlement month is settled according to surplus_treatment."
+    ),
+    "monthly_net_billing": (
+        "All generation is treated as exported and credited at the site export rate; household "
+        "consumption is billed separately at retail (no behind-the-meter offset)."
+    ),
+}
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Configuration
@@ -75,7 +101,24 @@ def load_site_profile(city: str, sites_dir: str | Path | None = None) -> dict:
         h = pd.read_csv(sdir / hfile)
         idx = pd.DatetimeIndex(pd.to_datetime(h["timestamp"]), name="timestamp")
         hourly = pd.Series(h["kwh_per_kwp"].to_numpy(dtype=float), index=idx, name="kwh_per_kwp")
-    return {"meta": meta, "monthly": monthly, "hourly": hourly, "dir": sdir}
+    yearly_hourly = None
+    yfile = meta.get("yearly_hourly_file")
+    if yfile and (sdir / yfile).exists():
+        y = pd.read_csv(sdir / yfile)
+        if {"timestamp", "kwh_per_kwp"} <= set(y.columns):
+            idx = pd.DatetimeIndex(pd.to_datetime(y["timestamp"]), name="timestamp")
+            series = pd.Series(y["kwh_per_kwp"].to_numpy(dtype=float), index=idx, name="kwh_per_kwp")
+            yearly_hourly = {
+                int(year): grp.sort_index()
+                for year, grp in series.groupby(series.index.year)
+            }
+    return {
+        "meta": meta,
+        "monthly": monthly,
+        "hourly": hourly,
+        "yearly_hourly": yearly_hourly,
+        "dir": sdir,
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -112,8 +155,12 @@ def pm_surya_ghar_subsidy(kwp: float) -> int:
 def _npv(rate: float, cashflows) -> float:
     total = 0.0
     for t, cf in enumerate(cashflows):
+        if cf == 0:
+            continue
         try:
             total += cf / (1.0 + rate) ** t
+        except ZeroDivisionError:
+            return math.copysign(math.inf, cf)
         except OverflowError:
             return math.copysign(math.inf, cf)
     return total
@@ -185,20 +232,62 @@ def _select_slabs(units: float, tariff: dict) -> list:
     return tariff["slabs"]
 
 
-def energy_charge(units: float, tariff: dict, multiplier: float = 1.0) -> float:
+def _tou_weighted_delta(tariff: dict, load_shape=None) -> float:
+    """Load-shape-weighted ToU delta in Rs/kWh (raw, before multiplier/duty).
+
+    Returns 0 when the tariff has no enabled ``tou`` schedule. Only schedules
+    with a sourced/verified block are enabled in config; unsourced ToU rates
+    are never inferred.
+    """
+    tou = tariff.get("tou")
+    if not isinstance(tou, dict) or not tou.get("enabled"):
+        return 0.0
+    slots = tou.get("slots") or []
+    if not slots:
+        return 0.0
+    shape = (_normalise_load_shape(load_shape) if load_shape is not None
+             else np.full(24, 1.0 / 24.0))
+    total = 0.0
+    for hour in range(24):
+        delta = 0.0
+        for slot in slots:
+            start = int(slot["start_hour"])
+            end = int(slot["end_hour"])
+            if start <= end:
+                in_slot = start <= hour < end
+            else:  # wraps past midnight
+                in_slot = hour >= start or hour < end
+            if in_slot:
+                delta += float(slot["delta_rs_per_kwh"])
+        total += float(shape[hour]) * delta
+    return total
+
+
+def energy_charge(units: float, tariff: dict, multiplier: float = 1.0,
+                  load_shape=None) -> float:
     """Progressive slab energy charge for ``units`` kWh in one month.
 
     ``multiplier`` scales all tariff rates (used for tariff escalation).
-    Applies the state's ``per_unit_addon`` (wheeling / FPPAS / duty) and
-    ``surcharge_pct`` (regulatory surcharge + tax) on energy charges.
+    Applies the state's ``per_unit_addon`` (wheeling / FPPAS / duty),
+    ``fac_rs_per_kwh`` (fuel adjustment), optional ``free_units_kwh`` (first
+    units waived), ``surcharge_pct`` (regulatory surcharge + tax) and
+    ``duty_pct`` (electricity duty on the energy charge). When the tariff has
+    an enabled, sourced ``tou`` block, the load-shape-weighted ToU delta is
+    included in the energy charge.
     """
+    units = float(units)
     if units <= 0:
         return 0.0
     slabs = _select_slabs(units, tariff)
     addon = float(tariff.get("per_unit_addon", 0.0)) * multiplier
+    fac = float(tariff.get("fac_rs_per_kwh", 0.0)) * multiplier
+    tou_delta = _tou_weighted_delta(tariff, load_shape) * multiplier
     surcharge = float(tariff.get("surcharge_pct", 0.0))
+    duty = float(tariff.get("duty_pct", 0.0))
+    free_units = max(0.0, float(tariff.get("free_units_kwh", 0.0)))
 
     total = 0.0
+    waived = 0.0
     prev = 0.0
     for slab in slabs:
         upto = slab.get("upto_kwh")
@@ -206,13 +295,19 @@ def energy_charge(units: float, tariff: dict, multiplier: float = 1.0) -> float:
         if hi > prev:
             rate = float(slab["rate"]) * multiplier + addon
             total += (hi - prev) * rate
+            if free_units > 0:
+                free_hi = min(hi, free_units)
+                if free_hi > prev:
+                    waived += (free_hi - prev) * rate
         prev = max(prev, hi)
         if upto is not None and units <= float(upto):
             break
-    return total * (1.0 + surcharge)
+    total = total - waived + units * (fac + tou_delta)
+    return total * (1.0 + surcharge) * (1.0 + duty)
 
 
-def blended_tariff(units: float, tariff: dict, multiplier: float = 1.0) -> float:
+def blended_tariff(units: float, tariff: dict, multiplier: float = 1.0,
+                   load_shape=None) -> float:
     """Average effective Rs/kWh for a consumer using ``units`` kWh in a month.
 
     Used to value exported units, so exports are credited at the consumer's
@@ -220,10 +315,14 @@ def blended_tariff(units: float, tariff: dict, multiplier: float = 1.0) -> float
     top-slab marginal rate is used.
     """
     if units > 0:
-        return energy_charge(units, tariff, multiplier) / units
+        return energy_charge(units, tariff, multiplier, load_shape=load_shape) / units
     slabs = _select_slabs(0.0, tariff)
     top = float(slabs[-1]["rate"]) * multiplier + float(tariff.get("per_unit_addon", 0.0)) * multiplier
-    return top * (1.0 + float(tariff.get("surcharge_pct", 0.0)))
+    top += (float(tariff.get("fac_rs_per_kwh", 0.0))
+            + _tou_weighted_delta(tariff, load_shape)) * multiplier
+    return top * (1.0 + float(tariff.get("surcharge_pct", 0.0))) * (
+        1.0 + float(tariff.get("duty_pct", 0.0))
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -431,6 +530,47 @@ def _resolve_export_credit(site: dict, export_rate_rs_per_kwh=_UNSET,
     }
 
 
+def _resolve_settlement(site: dict) -> dict:
+    """Resolve and validate the site's net-metering/export settlement rules."""
+    cfg = site.get("settlement")
+    if cfg is None:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        raise ValueError("site settlement must be an object")
+    mode = cfg.get("mode", "hourly_net_metering")
+    if mode not in SETTLEMENT_MODES:
+        raise ValueError(
+            f"Unknown settlement mode '{mode}'. Supported: {', '.join(sorted(SETTLEMENT_MODES))}"
+        )
+    treatment = cfg.get("surplus_treatment", "export_rate")
+    if treatment not in SETTLEMENT_TREATMENTS:
+        raise ValueError(
+            f"Unknown surplus_treatment '{treatment}'. Supported: {', '.join(sorted(SETTLEMENT_TREATMENTS))}"
+        )
+    settlement_month = cfg.get("settlement_month")
+    if mode == "annual_net_metering":
+        if settlement_month is None:
+            settlement_month = 3
+        if isinstance(settlement_month, bool) or not isinstance(settlement_month, int) \
+                or not 1 <= settlement_month <= 12:
+            raise ValueError("settlement_month must be an integer between 1 and 12")
+    elif settlement_month is not None:
+        if isinstance(settlement_month, bool) or not isinstance(settlement_month, int) \
+                or not 1 <= settlement_month <= 12:
+            raise ValueError("settlement_month must be an integer between 1 and 12")
+    return {
+        "mode": mode,
+        "settlement_month": settlement_month,
+        "surplus_treatment": treatment,
+        "description": SETTLEMENT_DESCRIPTIONS[mode],
+        "source": cfg.get("source"),
+        "source_url": cfg.get("source_url"),
+        "verified_on": cfg.get("verified_on"),
+        "confidence": cfg.get("confidence", "unverified"),
+        "note": cfg.get("note"),
+    }
+
+
 def _resolve_state_subsidy(site: dict, system_kwp: float, state_subsidy_rs=_UNSET) -> float:
     """Additional state subsidy (fixed + per-kWp, capped); zero unless configured."""
     if state_subsidy_rs is not _UNSET and state_subsidy_rs is not None:
@@ -461,7 +601,9 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                    monthly_usage_profile_kwh=_UNSET, load_profile=_UNSET,
                    load_shape_hourly=_UNSET, export_rate_rs_per_kwh=_UNSET,
                    state_subsidy_rs=_UNSET, generation_factor=_UNSET,
-                   include_sensitivity: bool = True) -> dict:
+                   yearly_hourly_profiles: dict | None = None,
+                   include_sensitivity: bool = True,
+                   include_historical_distribution: bool = True) -> dict:
     """Project monthly cash flows and returns for a rooftop PV system.
 
     All money values are nominal INR. Generation comes from the site's monthly
@@ -548,6 +690,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         raise ValueError("monthly_profile contains invalid kwh_per_kwp values")
 
     tariff = site["tariff"]
+    settlement = _resolve_settlement(site)
 
     # Self-consumption ratio per calendar month.
     if sum(usage_profile) <= 0:
@@ -579,6 +722,10 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         payback_month_discounted = 0
 
     export_rate = export_info["effective_rate_rs_per_kwh"]
+    mode = settlement["mode"]
+    treatment = settlement["surplus_treatment"]
+    settlement_month = settlement["settlement_month"]
+    bank_kwh = 0.0
 
     for yr in range(1, horizon_years + 1):
         mult = (1.0 + tariff_escalation) ** (yr - 1)
@@ -591,11 +738,61 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             usage_m = usage_profile[mo - 1]
             month_idx = (yr - 1) * 12 + mo
             gen = float(kwh_per_kwp.loc[mo]) * system_kwp * degrade * generation_factor
-            self_kwh = gen * sc_ratio.get(mo, 0.0)
-            export_kwh = gen - self_kwh
-            bill_without = energy_charge(usage_m, tariff, mult)
-            grid_savings = max(0.0, bill_without - energy_charge(max(usage_m - self_kwh, 0.0), tariff, mult))
-            export_credit = export_kwh * export_rate * mult
+            retail_offset = 0.0
+            credited_export = 0.0
+            lapsed = 0.0
+
+            if mode == "monthly_net_billing":
+                self_kwh = 0.0
+                export_kwh = gen
+                credited_export = export_kwh
+                bill_without = 0.0
+                grid_savings = 0.0
+                export_credit = credited_export * export_rate * mult
+            else:
+                self_kwh = gen * sc_ratio.get(mo, 0.0)
+                export_kwh = gen - self_kwh
+                bill_without = energy_charge(usage_m, tariff, mult, load_shape=load_shape)
+                residual = max(usage_m - self_kwh, 0.0)
+
+                if mode == "hourly_net_metering":
+                    credited_export = export_kwh
+                    charged_units = residual
+                    grid_savings = max(
+                        0.0,
+                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                    )
+                    export_credit = credited_export * export_rate * mult
+                elif mode == "monthly_net_metering":
+                    retail_offset = min(export_kwh, residual)
+                    credited_export = export_kwh - retail_offset
+                    charged_units = residual - retail_offset
+                    grid_savings = max(
+                        0.0,
+                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                    )
+                    export_credit = credited_export * export_rate * mult
+                else:  # annual_net_metering
+                    bank_kwh += export_kwh
+                    draw = min(residual, bank_kwh)
+                    bank_kwh -= draw
+                    retail_offset = draw
+                    charged_units = residual - draw
+                    grid_savings = max(
+                        0.0,
+                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                    )
+                    export_credit = 0.0
+                    if settlement_month is not None and mo == settlement_month:
+                        if treatment == "export_rate":
+                            credited_export = bank_kwh
+                            export_credit = credited_export * export_rate * mult
+                            bank_kwh = 0.0
+                        elif treatment == "lapse":
+                            lapsed = bank_kwh
+                            bank_kwh = 0.0
+                        # carry_forward: bank persists across settlement months / years
+
             repl_this = replacement if mo == 1 else 0.0
             net_monthly = grid_savings + export_credit - om_month - repl_this
 
@@ -613,6 +810,10 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 "kwh_generated": round(gen, 2),
                 "self_consumed_kwh": round(self_kwh, 2),
                 "exported_kwh": round(export_kwh, 2),
+                "retail_offset_kwh": round(retail_offset, 2),
+                "credited_export_kwh": round(credited_export, 2),
+                "lapsed_kwh": round(lapsed, 2),
+                "bank_close_kwh": round(bank_kwh, 2),
                 "tariff_multiplier": round(mult, 4),
                 "export_rate_rs_per_kwh": round(export_rate * mult, 4),
                 "grid_savings_rs": round(grid_savings, 2),
@@ -631,6 +832,9 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     total_kwh = sum(r["kwh_generated"] for r in rows)
     total_self = sum(r["self_consumed_kwh"] for r in rows)
     total_export = sum(r["exported_kwh"] for r in rows)
+    total_retail_offset = sum(r["retail_offset_kwh"] for r in rows)
+    total_credited_export = sum(r["credited_export_kwh"] for r in rows)
+    total_lapsed = sum(r["lapsed_kwh"] for r in rows)
     net_profit = cumulative - net_cost
     payback_years = round(payback_month / 12.0, 2) if payback_month is not None else None
     payback_discounted_years = round(payback_month_discounted / 12.0, 2) if payback_month_discounted is not None else None
@@ -657,11 +861,31 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 site_summary[key] = site_meta[key]
 
     export_note = (
-        f"Exports credited at Rs {export_info['effective_rate_rs_per_kwh']:.2f}/kWh "
+        f"Settlement: {settlement['mode']}. {settlement['description']} "
+        f"Surplus credited at Rs {export_info['effective_rate_rs_per_kwh']:.2f}/kWh "
         f"(site rate Rs {export_info['rate_rs_per_kwh']:.2f} x eligibility {net_metering_pct * 100:.0f}%), "
         "escalated with tariff escalation. Fixed charges are not counted as savings. "
-        "Within-month retail netting/banking is not modelled, so this is conservative where exports offset imports at retail."
+        "ToU adjustments (where configured) are applied to the energy charge using the load shape. "
+        "Check the settlement source/confidence caveats in config/config.json."
     )
+
+    tariff_basis = {
+        "discom": site.get("discom"),
+        "effective_from": tariff.get("effective_from"),
+        "source": tariff.get("source"),
+        "source_url": tariff.get("source_url"),
+        "verified_on": tariff.get("verified_on"),
+        "confidence": tariff.get("confidence", "unverified"),
+        "note": tariff.get("note"),
+        "per_unit_addon_rs": tariff.get("per_unit_addon", 0.0),
+        "fac_rs_per_kwh": tariff.get("fac_rs_per_kwh", 0.0),
+        "duty_pct": tariff.get("duty_pct", 0.0),
+        "free_units_kwh": tariff.get("free_units_kwh", 0.0),
+        "tou": tariff.get("tou") if isinstance(tariff.get("tou"), dict) and tariff["tou"].get("enabled") else None,
+        "settlement": settlement,
+        "net_metering_note": export_note,
+        "export_credit": export_info,
+    }
 
     output = {
         "input": {
@@ -676,6 +900,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             "load_shape_hourly": [round(float(v), 6) for v in load_shape],
             "net_metering_pct": net_metering_pct,
             "export_rate_rs_per_kwh": export_info["effective_rate_rs_per_kwh"],
+            "settlement_mode": mode,
             "state_subsidy_rs": state_subsidy,
             "tariff_escalation": tariff_escalation,
             "discount_rate": discount_rate,
@@ -704,24 +929,17 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             "total_kwh": round(total_kwh, 1),
             "self_consumed_kwh": round(total_self, 1),
             "exported_kwh": round(total_export, 1),
+            "retail_offset_kwh": round(total_retail_offset, 1),
+            "credited_export_kwh": round(total_credited_export, 1),
+            "lapsed_kwh": round(total_lapsed, 1),
             "co2_saved_tonnes": round(total_kwh * CO2_KG_PER_KWH / 1000.0, 2),
             "specific_yield_kwh_per_kwp": round(specific_yield, 1),
-            "tariff_basis": {
-                "discom": site.get("discom"),
-                "effective_from": tariff.get("effective_from"),
-                "source": tariff.get("source"),
-                "note": tariff.get("note"),
-                "net_metering_note": export_note,
-                "export_credit": export_info,
-            },
+            "tariff_basis": tariff_basis,
         },
+        "warnings": [],
         "monthly_cashflow": rows,
     }
 
-    if not include_sensitivity:
-        return output
-
-    # ── Sensitivity analysis (one driver at a time around the base case) ──
     variant_base = dict(
         config=config, city=city, system_kwp=system_kwp, install_cost_rs=install_cost_rs,
         monthly_usage_kwh=monthly_usage_kwh, monthly_profile=monthly_profile,
@@ -734,7 +952,9 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         monthly_usage_profile_kwh=usage_profile, load_shape_hourly=load_shape,
         state_subsidy_rs=state_subsidy,
         export_rate_rs_per_kwh=export_info["rate_rs_per_kwh"],
+        yearly_hourly_profiles=None,
         include_sensitivity=False,
+        include_historical_distribution=False,
     )
 
     def variant(**overrides) -> dict:
@@ -742,6 +962,73 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         kwargs.update(overrides)
         return project_system(**kwargs)
 
+    # ── Historical-year outcome distribution ────────────────────────────
+    if include_historical_distribution and yearly_hourly_profiles:
+        outcomes = []
+        for year in sorted(yearly_hourly_profiles):
+            yearly_series = yearly_hourly_profiles[year]
+            if yearly_series is None or len(yearly_series) == 0:
+                continue
+            s = pd.Series(yearly_series).astype(float).sort_index()
+            if not isinstance(s.index, pd.DatetimeIndex):
+                continue
+            by_month = s.groupby(s.index.month).sum().reindex(range(1, 13)).fillna(0.0)
+            year_profile = [{"month": m, "kwh_per_kwp": float(by_month.loc[m])} for m in range(1, 13)]
+            try:
+                year_out = variant(monthly_profile=year_profile, hourly_kwh_per_kwp=s)
+            except ValueError:
+                continue
+            yr = year_out["result"]
+            outcomes.append({
+                "year": int(year),
+                "npv_rs": yr["npv_rs"],
+                "payback_month": yr["payback_month"],
+                "irr_annual_pct": yr["irr_annual_pct"],
+                "net_profit_horizon_rs": yr["net_profit_horizon_rs"],
+                "total_kwh": yr["total_kwh"],
+                "specific_yield_kwh_per_kwp": yr["specific_yield_kwh_per_kwp"],
+            })
+
+        if outcomes:
+            def _pct(metric: str) -> dict:
+                vals = [float(r[metric]) for r in outcomes if r.get(metric) is not None]
+                if not vals:
+                    return {"p10": None, "p50": None, "p90": None}
+                p10, p50, p90 = np.percentile(vals, [10, 50, 90])
+                return {
+                    "p10": round(float(p10), 2),
+                    "p50": round(float(p50), 2),
+                    "p90": round(float(p90), 2),
+                }
+
+            output["yield_distribution"] = {
+                "method": "historical_weather_years",
+                "years": [r["year"] for r in outcomes],
+                "outcomes": outcomes,
+                "percentiles": {
+                    "npv_rs": _pct("npv_rs"),
+                    "payback_month": _pct("payback_month"),
+                    "irr_annual_pct": _pct("irr_annual_pct"),
+                    "net_profit_horizon_rs": _pct("net_profit_horizon_rs"),
+                    "total_kwh": _pct("total_kwh"),
+                    "specific_yield_kwh_per_kwp": _pct("specific_yield_kwh_per_kwp"),
+                },
+                "base_case": {
+                    "npv_rs": output["result"]["npv_rs"],
+                    "payback_month": output["result"]["payback_month"],
+                    "irr_annual_pct": output["result"]["irr_annual_pct"],
+                    "net_profit_horizon_rs": output["result"]["net_profit_horizon_rs"],
+                },
+                "note": (
+                    "P10/P50/P90 across each historical weather year's own hourly generation profile; "
+                    "the headline result remains the multi-year climatology base case."
+                ),
+            }
+
+    if not include_sensitivity:
+        return output
+
+    # ── Sensitivity analysis (one driver at a time around the base case) ──
     def summary(out: dict) -> dict:
         r = out["result"]
         return {
@@ -851,8 +1138,8 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         "export_compensation": {
             "scenarios": export_scenarios,
             "note": (
-                "Low/base/high site export rates. Within-billing-period netting at retail is more valuable "
-                "than these surplus-settlement rates and is not modelled."
+                "Low/base/high site export rates under this site's configured settlement mode. "
+                "See tariff_basis.settlement for banking/lapse rules."
             ),
         },
         "tornado": tornado,
@@ -862,3 +1149,42 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         "base_npv_rs": output["result"]["npv_rs"],
     }
     return output
+
+
+def comparison_row(projection: dict) -> dict:
+    """Flatten one projection into a comparison/batch export row."""
+    inp = projection["input"]
+    res = projection["result"]
+    sub = projection["subsidy"]
+    site = inp["site"]
+    dist = (projection.get("yield_distribution") or {}).get("percentiles", {})
+    row = {
+        "label": f"{site.get('name', inp['city'].title())} {inp['system_kwp']:g} kWp",
+        "city": inp["city"],
+        "name": site.get("name"),
+        "system_kwp": inp["system_kwp"],
+        "install_cost_rs": inp["install_cost_rs"],
+        "monthly_usage_kwh": inp["monthly_usage_kwh"],
+        "settlement_mode": inp.get("settlement_mode"),
+        "export_rate_rs_per_kwh": inp["export_rate_rs_per_kwh"],
+        "total_subsidy_rs": sub["total_subsidy_rs"],
+        "net_investment_rs": sub["net_investment_rs"],
+        "payback_month": res["payback_month"],
+        "payback_readable": res["payback_readable"],
+        "payback_discounted_years": res["payback_discounted_years"],
+        "npv_rs": res["npv_rs"],
+        "npv_p10_rs": dist.get("npv_rs", {}).get("p10"),
+        "npv_p50_rs": dist.get("npv_rs", {}).get("p50"),
+        "npv_p90_rs": dist.get("npv_rs", {}).get("p90"),
+        "irr_annual_pct": res["irr_annual_pct"],
+        "net_profit_horizon_rs": res["net_profit_horizon_rs"],
+        "total_kwh": res["total_kwh"],
+        "self_consumed_kwh": res["self_consumed_kwh"],
+        "exported_kwh": res["exported_kwh"],
+        "retail_offset_kwh": res.get("retail_offset_kwh"),
+        "credited_export_kwh": res.get("credited_export_kwh"),
+        "specific_yield_kwh_per_kwp": res["specific_yield_kwh_per_kwp"],
+        "co2_saved_tonnes": res["co2_saved_tonnes"],
+        "warnings": " | ".join(w.get("message", "") for w in projection.get("warnings", [])),
+    }
+    return row

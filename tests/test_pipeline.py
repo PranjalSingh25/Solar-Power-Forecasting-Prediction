@@ -47,7 +47,9 @@ def _run(config, profile, *, city="delhi", kwp=6.0, cost=270_000, usage=450.0, *
         monthly_usage_kwh=usage,
         monthly_profile=profile["monthly"],
         hourly_kwh_per_kwp=profile["hourly"],
+        yearly_hourly_profiles=profile.get("yearly_hourly"),
         site_meta=profile["meta"],
+        include_historical_distribution=False,
     )
     kwargs.update(overrides)
     return project_system(**kwargs)
@@ -392,8 +394,19 @@ class TestProjection:
         assert np.allclose(rows["kwh_generated"], rows["self_consumed_kwh"] + rows["exported_kwh"], atol=0.05)
         assert (rows["self_consumed_kwh"] >= 0).all()
         assert (rows["exported_kwh"] >= 0).all()
-        # Export credited at 80% of blended tariff by default, never at zero here.
-        assert (rows["export_credit_rs"] > 0).all()
+        # Delhi uses annual net metering (March year-end settlement): export
+        # credits only land in the settlement month, while surplus banks up.
+        settlement = out["result"]["tariff_basis"]["settlement"]
+        assert settlement["mode"] == "annual_net_metering"
+        assert settlement["settlement_month"] == 3
+        credited = rows["export_credit_rs"] > 0
+        assert credited.any()
+        assert (rows.loc[credited, "month"] == 3).all()
+        assert (rows.loc[rows["month"] != 3, "export_credit_rs"] == 0).all()
+        for col in ("retail_offset_kwh", "credited_export_kwh", "lapsed_kwh", "bank_close_kwh"):
+            assert col in rows.columns
+        assert (rows["credited_export_kwh"] >= 0).all()
+        assert (rows["retail_offset_kwh"] >= 0).all()
         # Monthly net = savings + export - O&M - replacement.
         recomputed = (rows["grid_savings_rs"] + rows["export_credit_rs"]
                       - rows["om_cost_rs"] - rows["replacement_cost_rs"])
@@ -490,7 +503,8 @@ class TestProjection:
         assert out["result"]["self_consumed_kwh"] == 0.0
         assert out["result"]["exported_kwh"] == pytest.approx(out["result"]["total_kwh"], abs=0.5)
         assert (rows["grid_savings_rs"] == 0).all()
-        assert (rows["export_credit_rs"] > 0).all()
+        assert rows["export_credit_rs"].sum() > 0
+        assert (rows.loc[rows["export_credit_rs"] > 0, "month"] == 3).all()
         assert out["result"]["irr_annual_pct"] is not None
 
     def test_unrecoverable_project_has_no_irr_or_payback(self, config, delhi_profile):
@@ -526,9 +540,13 @@ class TestProjection:
         assert export_info["basis"]
         assert export_info["source"]
         assert export_info["low_rs_per_kwh"] <= export_info["rate_rs_per_kwh"] <= export_info["high_rs_per_kwh"]
-        # Year-1 January export credit equals exported kWh x site rate.
-        row = out["monthly_cashflow"][0]
-        assert row["export_credit_rs"] == pytest.approx(row["exported_kwh"] * site_rate, abs=0.05)
+        # Export credit uses the site rate (not the retail tariff), applied to
+        # the credits actually settled in the configured settlement month.
+        row = next(r for r in out["monthly_cashflow"] if r["credited_export_kwh"] > 0)
+        assert row["export_rate_rs_per_kwh"] == pytest.approx(
+            site_rate * row["tariff_multiplier"], abs=1e-3)
+        assert row["export_credit_rs"] == pytest.approx(
+            row["credited_export_kwh"] * row["export_rate_rs_per_kwh"], abs=2.0)
         # Different cities carry different configured rates.
         mumbai_rate = config["sites"]["mumbai"]["export_credit"]["rate_rs_per_kwh"]
         bangalore_rate = config["sites"]["bangalore"]["export_credit"]["rate_rs_per_kwh"]
@@ -661,6 +679,169 @@ class TestProjection:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Phase 1/2: settlement, tariff components, ToU, provenance & distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestSettlementAndProvenance:
+    def test_every_site_has_dated_provenance_and_valid_settlement(self, config):
+        from solar_common import SETTLEMENT_MODES, SETTLEMENT_TREATMENTS
+
+        for key, site in config["sites"].items():
+            tariff = site["tariff"]
+            for block_name, block in (("tariff", tariff),
+                                      ("export_credit", site["export_credit"]),
+                                      ("state_subsidy", site["state_subsidy"])):
+                assert block.get("source"), (key, block_name)
+                assert block.get("source_url"), (key, block_name)
+                assert block.get("verified_on"), (key, block_name)
+                assert block.get("confidence") in {"low", "medium", "high"}, (key, block_name)
+            for field in ("fac_rs_per_kwh", "duty_pct", "free_units_kwh"):
+                assert field in tariff, (key, field)
+            assert tariff["fac_rs_per_kwh"] >= 0 and tariff["duty_pct"] >= 0
+            settlement = site["settlement"]
+            assert settlement["mode"] in SETTLEMENT_MODES, key
+            assert settlement["surplus_treatment"] in SETTLEMENT_TREATMENTS, key
+            assert settlement.get("source") and settlement.get("source_url")
+            assert settlement.get("verified_on")
+            assert settlement.get("confidence") in {"low", "medium", "high"}
+            tou = tariff.get("tou")
+            if tou:
+                assert tou.get("enabled") is True
+                assert tou.get("source") and tou.get("source_url") and tou.get("verified_on")
+                assert tou["slots"]
+
+    def test_tou_is_only_enabled_where_sourced(self, config):
+        enabled = [k for k, s in config["sites"].items()
+                   if (s["tariff"].get("tou") or {}).get("enabled")]
+        assert enabled == ["pune"]
+        pune_tariff = config["sites"]["pune"]["tariff"]
+        without = energy_charge(300.0, pune_tariff)
+        with_tou = energy_charge(300.0, pune_tariff,
+                                 load_shape=config["finance"]["load_profiles"]["daytime_heavy"])
+        assert with_tou < without  # 9am-5pm rebate reduces a daytime-heavy bill
+        for key, site in config["sites"].items():
+            if key == "pune":
+                continue
+            tariff_without_tou = dict(site["tariff"])
+            tariff_without_tou.pop("tou", None)
+            assert energy_charge(300.0, site["tariff"]) == pytest.approx(
+                energy_charge(300.0, tariff_without_tou))
+
+    def test_tariff_components_fac_duty_and_free_units(self):
+        tariff = {
+            "slabs": [{"upto_kwh": 100, "rate": 4.0}, {"upto_kwh": None, "rate": 6.0}],
+            "per_unit_addon": 1.0,
+            "surcharge_pct": 0.10,
+            "duty_pct": 0.05,
+            "fac_rs_per_kwh": 0.50,
+            "free_units_kwh": 50.0,
+        }
+        # Slabs+addon: 100*(4+1) + 50*(6+1) = 850; 50 free units waive 50*(4+1) = 250;
+        # FAC 150*0.5 = 75; then 10% surcharge and 5% duty apply to the total.
+        expected = (850.0 - 250.0 + 75.0) * 1.10 * 1.05
+        assert energy_charge(150.0, tariff) == pytest.approx(expected)
+        assert blended_tariff(150.0, tariff) == pytest.approx(expected / 150.0)
+        # Escalation scales slab rates, add-on and FAC (not duty/surcharge rates).
+        assert energy_charge(150.0, tariff, multiplier=1.10) == pytest.approx(
+            (850.0 - 250.0 + 75.0) * 1.10 * 1.10 * 1.05
+        )
+
+    def test_invalid_settlement_mode_is_rejected(self, config, delhi_profile):
+        import copy
+        bad = copy.deepcopy(config)
+        bad["sites"]["delhi"]["settlement"]["mode"] = "magic_metering"
+        with pytest.raises(ValueError):
+            _run(bad, delhi_profile)
+        bad2 = copy.deepcopy(config)
+        bad2["sites"]["delhi"]["settlement"]["surplus_treatment"] = "wishful"
+        with pytest.raises(ValueError):
+            _run(bad2, delhi_profile)
+
+    @pytest.mark.parametrize("mode", [
+        "hourly_net_metering", "monthly_net_metering", "annual_net_metering", "monthly_net_billing",
+    ])
+    def test_settlement_modes_preserve_money_and_energy_identities(self, config, delhi_profile, mode):
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg["sites"]["delhi"]["settlement"].update({
+            "mode": mode, "settlement_month": 3, "surplus_treatment": "export_rate",
+        })
+        out = _run(cfg, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        rate = cfg["sites"]["delhi"]["export_credit"]["rate_rs_per_kwh"]
+        assert out["input"]["settlement_mode"] == mode
+        assert np.allclose(rows["kwh_generated"], rows["self_consumed_kwh"] + rows["exported_kwh"], atol=0.05)
+        if mode != "annual_net_metering":
+            assert np.allclose(
+                rows["exported_kwh"],
+                rows["retail_offset_kwh"] + rows["credited_export_kwh"],
+                atol=0.06,
+            )
+        if mode == "hourly_net_metering":
+            assert (rows["retail_offset_kwh"] == 0).all()
+            assert np.allclose(rows["credited_export_kwh"], rows["exported_kwh"], atol=0.01)
+        elif mode == "monthly_net_metering":
+            assert (rows["retail_offset_kwh"] > 0).any()
+            assert (rows["credited_export_kwh"] >= 0).all()
+        elif mode == "monthly_net_billing":
+            assert (rows["self_consumed_kwh"] == 0).all()
+            assert (rows["grid_savings_rs"] == 0).all()
+            assert np.allclose(rows["exported_kwh"], rows["kwh_generated"], atol=0.05)
+        else:
+            assert (rows["export_credit_rs"] > 0).any()
+            assert (rows.loc[rows["export_credit_rs"] > 0, "month"] == 3).all()
+            assert (rows["retail_offset_kwh"] >= 0).all()
+        recomputed = rows["grid_savings_rs"] + rows["export_credit_rs"] - rows["om_cost_rs"] - rows["replacement_cost_rs"]
+        assert np.allclose(rows["net_monthly_rs"], recomputed, atol=0.05)
+        for row in out["monthly_cashflow"]:
+            if row["credited_export_kwh"] > 0:
+                assert row["export_credit_rs"] == pytest.approx(
+                    row["credited_export_kwh"] * rate * row["tariff_multiplier"], abs=2.0)
+
+    def test_lapse_and_carry_forward_treatments(self, config, delhi_profile):
+        import copy
+        lapse_cfg = copy.deepcopy(config)
+        lapse_cfg["sites"]["delhi"]["settlement"].update({
+            "mode": "annual_net_metering", "settlement_month": 3, "surplus_treatment": "lapse",
+        })
+        lapse = _run(lapse_cfg, delhi_profile)
+        rows = pd.DataFrame(lapse["monthly_cashflow"])
+        assert (rows["export_credit_rs"] == 0).all()
+        assert rows["lapsed_kwh"].sum() > 0
+
+        carry_cfg = copy.deepcopy(config)
+        carry_cfg["sites"]["delhi"]["settlement"].update({
+            "mode": "annual_net_metering", "settlement_month": 9, "surplus_treatment": "carry_forward",
+        })
+        carry = _run(carry_cfg, delhi_profile)
+        crows = pd.DataFrame(carry["monthly_cashflow"])
+        assert (crows["export_credit_rs"] == 0).all()
+        assert (crows["lapsed_kwh"] == 0).all()
+        assert (crows["bank_close_kwh"] >= 0).all()
+        assert crows["bank_close_kwh"].iloc[-1] > 0
+
+    def test_historical_year_distribution_p10_p50_p90(self, config, delhi_profile):
+        out = _run(config, delhi_profile, include_historical_distribution=True)
+        dist = out["yield_distribution"]
+        assert dist["method"] == "historical_weather_years"
+        assert dist["years"] == [2021, 2022, 2023]
+        assert len(dist["outcomes"]) == 3
+        pct = dist["percentiles"]
+        for metric in ("npv_rs", "payback_month", "irr_annual_pct",
+                       "net_profit_horizon_rs", "total_kwh", "specific_yield_kwh_per_kwp"):
+            vals = pct[metric]
+            assert set(vals) == {"p10", "p50", "p90"}
+            if vals["p10"] is not None:
+                assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
+        assert dist["base_case"]["npv_rs"] == out["result"]["npv_rs"]
+        yields = {o["year"]: o["specific_yield_kwh_per_kwp"] for o in dist["outcomes"]}
+        assert yields[2021] < yields[2022] < yields[2023]
+        no_dist = _run(config, delhi_profile, yearly_hourly_profiles=None,
+                       include_historical_distribution=True)
+        assert "yield_distribution" not in no_dist
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Stage 2 helpers (inverter sizing, horizon profile)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -713,6 +894,14 @@ class TestAPI:
             assert 8.0 <= site["lat"] <= 35.0 and 68.0 <= site["lon"] <= 90.0
             assert site["export_credit"]["rate_rs_per_kwh"] > 0
             assert site["export_credit"]["source"]
+            assert site["export_credit"]["source_url"]
+            assert site["export_credit"]["verified_on"]
+            assert site["export_credit"]["confidence"] in {"low", "medium", "high"}
+            assert site["tariff"]["source_url"] and site["tariff"]["verified_on"]
+            assert site["tariff"]["confidence"] in {"low", "medium", "high"}
+            assert site["settlement"]["mode"]
+            assert site["settlement"]["source_url"]
+            assert "fac_rs_per_kwh" in site["tariff"] and "duty_pct" in site["tariff"]
             assert "state_subsidy" in site
         assert "subsidy_slabs" in data
         assert data["defaults"]["horizon_years"] == 25
@@ -755,6 +944,9 @@ class TestAPI:
         assert 'fetch("/api/v1/compare"' in html
         assert 'fetch("/api/v1/roi-export?format="' in html
         assert 'id="exact_sizing"' in html
+        assert 'id="auto_exact_sizing"' in html
+        assert 'id="distribution-chart"' in html and 'id="distribution-table"' in html
+        assert 'fetch("/api/v1/compare-export?format="' in html
 
     def test_valid_request_contract(self, client, valid_payload):
         r = client.post("/api/v1/roi-report", json=valid_payload)
@@ -775,7 +967,20 @@ class TestAPI:
         assert res["co2_saved_tonnes"] > 0
         assert res["tariff_basis"]["discom"]
         assert res["tariff_basis"]["export_credit"]["rate_rs_per_kwh"] > 0
+        assert res["tariff_basis"]["settlement"]["mode"] == "annual_net_metering"
+        assert res["tariff_basis"]["confidence"] in {"low", "medium", "high"}
         assert {"export_compensation", "tornado", "base_npv_rs"} <= set(data["sensitivity"])
+        assert data["warnings"] == []
+        assert data["input"]["settlement_mode"] == "annual_net_metering"
+        assert {"mode", "surplus_treatment", "source_url", "verified_on", "confidence"} <= set(
+            res["tariff_basis"]["settlement"])
+        dist = data["yield_distribution"]
+        assert dist["method"] == "historical_weather_years"
+        assert set(dist["percentiles"]) >= {"npv_rs", "payback_month", "total_kwh"}
+        assert dist["base_case"]["npv_rs"] == res["npv_rs"]
+        assert len(dist["outcomes"]) == 3
+        for metric, vals in dist["percentiles"].items():
+            assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
         # Legacy alias accepts the same payload.
         alias = client.post("/roi-report", json=valid_payload)
         assert alias.status_code == 200
@@ -865,6 +1070,8 @@ class TestAPI:
         ({"load_shape_hourly": [0] * 24}, "load_shape_hourly"),
         ({"load_shape_hourly": [-1] + [1] * 23}, "load_shape_hourly"),
         ({"exact_sizing": "yes"}, "exact_sizing"),
+        ({"auto_exact_sizing": "yes"}, "auto_exact_sizing"),
+        ({"exact_sizing": True, "auto_exact_sizing": True}, "exact_sizing"),
         ({"unexpected_field": 1}, "unexpected_field"),
     ])
     def test_invalid_payloads_return_422_with_field_errors(self, client, valid_payload, payload_patch, field):
@@ -1004,8 +1211,10 @@ class TestAPI:
         content = r.get_data()
         assert zipfile.is_zipfile(io.BytesIO(content))
         wb = load_workbook(io.BytesIO(content), read_only=True)
-        assert {"Summary", "Annual", "Monthly", "Export scenarios", "Sensitivity tornado"} <= set(wb.sheetnames)
+        assert {"Summary", "Annual", "Monthly", "Export scenarios", "Sensitivity tornado",
+                "Yield distribution", "Yield percentiles"} <= set(wb.sheetnames)
         assert wb["Monthly"].max_row == 301
+        assert wb["Yield distribution"].max_row == 4  # header + 3 synthetic years
         wb.close()
 
         # "excel" is accepted as an alias for xlsx.
@@ -1037,6 +1246,89 @@ class TestAPI:
         ok = client.post("/api/v1/roi-report", json={**valid_payload, "exact_sizing": False})
         assert ok.status_code == 200
         assert ok.get_json()["input"]["site"].get("generation_basis") is None
+
+        # Auto exact sizing falls back with a visible warning when raw weather is missing.
+        auto = client.post("/api/v1/roi-report",
+                           json={**valid_payload, "system_kwp": 5.3, "auto_exact_sizing": True})
+        assert auto.status_code == 200, auto.get_data(as_text=True)
+        auto_data = auto.get_json()
+        assert auto_data["input"]["site"].get("generation_basis") is None
+        assert any(w["code"] == "exact_sizing_fallback" for w in auto_data["warnings"])
+        # Compare rows carry settlement mode and distribution percentile columns.
+        cmp = client.post("/api/v1/compare", json={"systems": [valid_payload, {
+            **valid_payload, "city": "mumbai"}]}).get_json()
+        row = cmp["comparisons"][0]
+        assert row["settlement_mode"] == "annual_net_metering"
+        for key in ("npv_p10_rs", "npv_p50_rs", "npv_p90_rs"):
+            assert key in row
+
+    def test_compare_export_csv_and_xlsx(self, client, valid_payload, tmp_path):
+        import csv
+        import io
+        import zipfile
+
+        from openpyxl import load_workbook
+
+        systems = [
+            valid_payload,
+            {**valid_payload, "city": "mumbai", "system_kwp": 8.0, "install_cost_rs": 360_000},
+        ]
+        r = client.post("/api/v1/compare-export?format=csv", json={"systems": systems})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert r.mimetype == "text/csv"
+        assert r.headers["X-Export-Filename"].endswith(".csv")
+        rows = list(csv.DictReader(io.StringIO(r.get_data(as_text=True))))
+        assert len(rows) == 2
+        assert {"city", "settlement_mode", "npv_rs", "npv_p10_rs", "npv_p50_rs",
+                "npv_p90_rs", "warnings"} <= set(rows[0])
+
+        x = client.post("/api/v1/compare-export?format=xlsx", json={"systems": systems})
+        assert x.status_code == 200
+        assert "spreadsheetml" in x.mimetype
+        assert x.headers["X-Export-Filename"].endswith(".xlsx")
+        assert zipfile.is_zipfile(io.BytesIO(x.get_data()))
+        wb = load_workbook(io.BytesIO(x.get_data()), read_only=True)
+        assert "Comparison" in wb.sheetnames and wb["Comparison"].max_row == 3
+        wb.close()
+
+        # A single system is allowed for compare-export, and "excel" is an alias.
+        one = client.post("/api/v1/compare-export?format=excel", json={"systems": [valid_payload]})
+        assert one.status_code == 200 and "spreadsheetml" in one.mimetype
+        assert client.post("/api/v1/compare-export?format=pdf", json={"systems": systems}).status_code == 422
+        assert client.post("/api/v1/compare-export?format=csv", json={"systems": []}).status_code == 422
+        assert client.post("/api/v1/compare-export?format=csv",
+                           json={"systems": systems, "extra": 1}).status_code == 422
+        assert client.post("/api/v1/compare-export?format=csv",
+                           data="not json").status_code == 415
+        bad = client.post("/api/v1/compare-export?format=csv", json={"systems": [valid_payload, {
+            **valid_payload, "city": "atlantis"}]})
+        assert bad.status_code == 422
+        assert any(f["field"] == "systems[1].city" for f in bad.get_json()["fields"])
+
+    def test_cli_all_cities_batch_exports(self, synthetic_sites, tmp_path, config, monkeypatch):
+        import csv
+        import io
+
+        import stage56_financial_roi as stage56
+        import stage2_simulate_pv as stage2
+
+        monkeypatch.setattr(stage2, "RAW_DIR", tmp_path / "missing_raw")
+        csv_path = tmp_path / "all.csv"
+        xlsx_path = tmp_path / "all.xlsx"
+        rc = stage56.main([
+            "--all-cities", "--kwp", "5.3", "--no-plot",
+            "--auto-exact-sizing",
+            "--all-cities-csv", str(csv_path),
+            "--all-cities-xlsx", str(xlsx_path),
+        ])
+        assert rc == 0
+        assert csv_path.exists() and xlsx_path.exists()
+        rows = list(csv.DictReader(io.StringIO(csv_path.read_text(encoding="utf-8"))))
+        assert len(rows) == len(config["sites"]) == 12
+        assert {r["city"] for r in rows} == set(config["sites"])
+        assert all("Fell back" in r["warnings"] for r in rows)
+        assert all(r["settlement_mode"] in {"annual_net_metering", "monthly_net_metering"}
+                   for r in rows)
 
     def test_missing_profile_returns_503(self, client, valid_payload, tmp_path, monkeypatch):
         monkeypatch.setenv("SOLAR_SITES_DIR", str(tmp_path / "empty_sites"))
@@ -1128,6 +1420,9 @@ class TestRealArtifacts:
         for city in config["sites"]:
             assert (SITES_DIR / f"{city}.json").exists(), f"Missing Stage 4 profile for {city}"
             assert (SITES_DIR / f"{city}_hourly_1kwp.csv.gz").exists(), f"Missing hourly profile for {city}"
+            meta = json.loads((SITES_DIR / f"{city}.json").read_text(encoding="utf-8"))
+            assert meta.get("yearly_hourly_file"), f"Missing per-year hourly metadata for {city}"
+            assert (SITES_DIR / meta["yearly_hourly_file"]).exists(), f"Missing per-year hourly data for {city}"
 
     def test_profiles_are_complete_and_monotonic(self, config):
         if not SITES_DIR.exists() or not list(SITES_DIR.glob("*.json")):

@@ -87,7 +87,7 @@
       0.048048,
       0.038038
     ],
-    "export_credit_note": "Site export rate (Rs/kWh) x net_metering_pct (compatibility eligibility multiplier, default 1.0), escalated with the tariff escalation assumption. Values are indicative surplus-settlement rates; monthly netting at retail is not modelled.",
+    "export_credit_note": "Exports are settled according to each site's settlement block (hourly/monthly/annual net metering, net billing or carry-forward) and credited at the site export rate (Rs/kWh) x net_metering_pct eligibility multiplier, escalated with tariff escalation. Any surplus credited at the export rate uses exported kWh x site export rate x tariff multiplier x net_metering_pct.",
     "load_profiles": {
       "residential": [
         0.030031,
@@ -234,7 +234,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.2,
         "fixed_charge_rs_per_kw_month": 110.0,
-        "note": "Surcharge = 8% regulatory + 7% pension trust + 5% electricity tax on energy charges. FPPAS excluded. Delhi Govt subsidy (200 units free / 50% up to 400) not applied."
+        "note": "Surcharge = 8% regulatory + 7% pension trust + 5% electricity tax on energy charges. FPPAS excluded. Delhi Govt subsidy (200 units free / 50% up to 400) not applied.",
+        "source_url": "https://www.derc.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 5.5,
@@ -242,14 +248,30 @@
         "high_rs_per_kwh": 5.92,
         "basis": "APPC / net-metering surplus settlement (indicative)",
         "source": "DERC tariff orders and Delhi Solar Policy 2023 appendix (APPC Rs 5.16-5.55/kWh for BYPL/BRPL/TPDDL in 2021-22); Eltron Energy state table (Dec 2026) reports Rs 5.92/kWh.",
-        "note": "BSES Rajdhani and Tata Power Delhi APPC differ; 5.50 is a blended base. Exported units banked and offset against imports at retail are worth more than this and are not modelled."
+        "note": "BSES Rajdhani and Tata Power Delhi APPC differ; 5.50 is a blended base. Exported units banked and offset against imports at retail are worth more than this and are not modelled.",
+        "source_url": "https://konarq.in/guides/net-metering-delhi-ncr",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "DERC net-metering rules / Delhi Solar Policy: surplus banked monthly and settled at APPC at financial year-end (Konarq Delhi NCR guide, checked 2027-01-01).",
+        "source_url": "https://konarq.in/guides/net-metering-delhi-ncr",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "Monthly banking within the financial year; leftover surplus at March year-end credited at the export rate. DERC's July 2026 amendment covers domestic systems up to 10 kW. Delhi free-unit/top-up subsidies are not applied."
       }
     },
     "mumbai": {
@@ -285,7 +307,13 @@
         "per_unit_addon": 2.28,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 110.0,
-        "note": "per_unit_addon = wheeling charge Rs 2.28/unit. FAC and electricity duty excluded. Tata Power / BEST Mumbai rates differ."
+        "note": "per_unit_addon = wheeling charge Rs 2.28/unit. FAC and electricity duty excluded. Tata Power / BEST Mumbai rates differ. 16% Maharashtra electricity duty now modelled; FAC excluded.",
+        "source_url": "https://mercindia.org.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.16,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.82,
@@ -293,14 +321,30 @@
         "high_rs_per_kwh": 3.5,
         "basis": "MERC generic rooftop solar tariff (indicative)",
         "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
-        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less."
+        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less.",
+        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "MERC net-metering guidance: monthly carryover with annual APPC settlement (ProSevak Maharashtra guide, checked 2027-01-01).",
+        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
+        "verified_on": "2027-01-01",
+        "confidence": "low",
+        "note": "MERC's Dec 2026 rooftop draft proposes daily banking/time-slot treatment and different treatment for larger systems; base assumes annual banking at APPC export rate."
       }
     },
     "bangalore": {
@@ -324,7 +368,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 150.0,
-        "note": "Flat Rs 5.80/unit. FPPCA and electricity tax excluded. Gruha Jyothi free-units scheme not applied."
+        "note": "Flat Rs 5.80/unit. FPPCA and electricity tax excluded. Gruha Jyothi free-units scheme not applied.",
+        "source_url": "https://kerc.karnataka.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.58,
@@ -332,14 +382,30 @@
         "high_rs_per_kwh": 3.89,
         "basis": "KERC domestic rooftop export rate, subsidised system (indicative)",
         "source": "KERC Distributed Solar PV Regulations 2026 (effective 25 Aug 2026): Rs 2.58/kWh for subsidised >3-10 kW domestic systems, Rs 2.14/kWh for >2-3 kW, Rs 1.96/kWh up to 2 kW; Rs 3.89/kWh without capital subsidy.",
-        "note": "Base assumes a subsidised 6 kWp system. The rate is fixed for 25 years under the 2026 order. Systems commissioned earlier retain their agreement rate."
+        "note": "Base assumes a subsidised 6 kWp system. The rate is fixed for 25 years under the 2026 order. Systems commissioned earlier retain their agreement rate.",
+        "source_url": "https://luminity.in/guides/karnataka-rooftop-solar-subsidy",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "monthly_net_metering",
+        "settlement_month": null,
+        "surplus_treatment": "export_rate",
+        "source": "KERC Distributed Solar PV Regulations 2026 (effective 25 Aug 2026): monthly netting with surplus settled at the notified export tariff (Luminity Karnataka guide, checked 2027-01-01).",
+        "source_url": "https://luminity.in/guides/karnataka-rooftop-solar-subsidy",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "Export tariff depends on system size and whether capital subsidy was taken; Gruha Jyothi free units are excluded."
       }
     },
     "hyderabad": {
@@ -411,7 +477,13 @@
         "per_unit_addon": 0.06,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 10.0,
-        "note": "Slab table changes with total monthly usage (100/200-unit steps). per_unit_addon = electricity duty Rs 0.06/unit. Breakpoints above 200 units (301-400, 401-800) should be re-verified against the latest TGERC order. Gruha Jyothi not applied."
+        "note": "Slab table changes with total monthly usage (100/200-unit steps). per_unit_addon = electricity duty Rs 0.06/unit. Breakpoints above 200 units (301-400, 401-800) should be re-verified against the latest TGERC order. Gruha Jyothi not applied.",
+        "source_url": "https://www.tgerc.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.57,
@@ -419,14 +491,30 @@
         "high_rs_per_kwh": 3.0,
         "basis": "TGERC net-metering surplus settlement (indicative)",
         "source": "TGERC Regulation No. 1 of 2025; Eltron Energy state table (Dec 2026) Rs 2.57/kWh; other trackers quote Rs 2.50-3.00/kWh.",
-        "note": "Telangana settles net metering month by month; period-of-day rules may apply. Value of within-month retail offset is not modelled."
+        "note": "Telangana settles net metering month by month; period-of-day rules may apply. Value of within-month retail offset is not modelled.",
+        "source_url": "https://solaux.com/tgspdcl-tgnpdcl-net-metering-process-2026-steps-fees",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "monthly_net_metering",
+        "settlement_month": null,
+        "surplus_treatment": "export_rate",
+        "source": "TGERC Regulation No. 1 of 2025: net metering with monthly surplus settlement (Solaux TGSPDCL/TGNPDCL guide, checked 2027-01-01).",
+        "source_url": "https://solaux.com/tgspdcl-tgnpdcl-net-metering-process-2026-steps-fees",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "Gross metering is also offered at about Rs 2.57/kWh; net metering offsets consumption before surplus is settled."
       }
     },
     "chennai": {
@@ -497,7 +585,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 0.0,
-        "note": "Tamil Nadu bills every two months; thresholds here are monthly equivalents (bimonthly units / 2): 200 free/2 months = 100/month; the 500-unit cliff = 250/month. Fixed charge, fuel surcharge and duty excluded."
+        "note": "Tamil Nadu bills every two months; thresholds here are monthly equivalents (bimonthly units / 2): 200 free/2 months = 100/month; the 500-unit cliff = 250/month. Fixed charge, fuel surcharge and duty excluded.",
+        "source_url": "https://gogglesenergy.com/tneb-tariff-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.25,
@@ -505,14 +599,30 @@
         "high_rs_per_kwh": 2.5,
         "basis": "TNERC net-metering / net-billing export value (indicative, uncertain)",
         "source": "TNERC net-metering and net-billing summaries: feed-in Rs 2.25-2.50/kWh; Eltron Energy (Dec 2026) reports zero cash payout for unadjusted year-end surplus in Tamil Nadu.",
-        "note": "Credits may only offset consumption within the billing period and lapse at year end. The low case (Rs 0) reflects that outcome; the base is deliberately conservative versus 1:1 retail netting."
+        "note": "Credits may only offset consumption within the billing period and lapse at year end. The low case (Rs 0) reflects that outcome; the base is deliberately conservative versus 1:1 retail netting.",
+        "source_url": "https://solarsavingshub.org/india/state-solar/tamil-nadu/net-metering",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "TNERC net-metering/net-billing summaries: credits carried and settled at year-end with possible lapse of unadjusted surplus (SolarSavingsHub Tamil Nadu guide, checked 2027-01-01).",
+        "source_url": "https://solarsavingshub.org/india/state-solar/tamil-nadu/net-metering",
+        "verified_on": "2027-01-01",
+        "confidence": "low",
+        "note": "Tamil Nadu bills every two months; sources disagree on year-end payout, so the low export band is Rs 0 to reflect lapse risk."
       }
     },
     "kolkata": {
@@ -556,7 +666,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 15.0,
-        "note": "MVCA and duty excluded. WBSEDCL (rest of West Bengal) rates are lower than CESC."
+        "note": "MVCA and duty excluded. WBSEDCL (rest of West Bengal) rates are lower than CESC.",
+        "source_url": "https://www.wberc.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.75,
@@ -564,14 +680,30 @@
         "high_rs_per_kwh": 4.37,
         "basis": "WBERC prosumer export value (indicative, uncertain)",
         "source": "WBERC Grid Interactive Rooftop Solar Regulations 2025; net-billing feed-in Rs 4.37/kWh (LT 2025-26); buy-back trackers quote Rs 2.75/kWh; year-end net-metering surplus may lapse.",
-        "note": "CESC's net-metering settlement can differ from WBSEDCL. Low case is zero payout for unadjusted surplus."
+        "note": "CESC's net-metering settlement can differ from WBSEDCL. Low case is zero payout for unadjusted surplus.",
+        "source_url": "https://nimbussolar.in/blog/commercial-net-metering-west-bengal-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "lapse",
+        "source": "WBERC Grid Interactive Rooftop Solar PV Systems for Prosumers Regulations 2025: net metering up to 500 kW, surplus carried within the fiscal year and reset to zero at year-end (Nimbus Solar West Bengal summary, checked 2027-01-01).",
+        "source_url": "https://nimbussolar.in/blog/commercial-net-metering-west-bengal-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "CESC/WBSEDCL net-metering surplus lapses at fiscal year-end; feed-in/net-billing rates apply above 500 kW or by option. Export_credit band records the alternative feed-in/net-billing rate, not cash paid under base net metering."
       }
     },
     "pune": {
@@ -607,7 +739,28 @@
         "per_unit_addon": 1.6,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 130.0,
-        "note": "per_unit_addon = wheeling charge Rs 1.60/unit. Fixed charge Rs 130/month single phase. FAC and duty excluded."
+        "note": "per_unit_addon = wheeling charge Rs 1.60/unit. Fixed charge Rs 130/month single phase. FAC and duty excluded. 16% Maharashtra electricity duty now modelled; FAC excluded.",
+        "source_url": "https://mercindia.org.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.16,
+        "free_units_kwh": 0.0,
+        "tou": {
+          "enabled": true,
+          "slots": [
+            {
+              "start_hour": 9,
+              "end_hour": 17,
+              "delta_rs_per_kwh": -0.85
+            }
+          ],
+          "source": "MERC MSEDCL review order Case No. 75 of 2025 (25 Mar 2026): 85 paise/unit daytime rebate for residential ToD/smart-meter consumers; ToD summary checked 16 Dec 2026.",
+          "source_url": "https://bijli.shivrajsinh.in/blog/time-of-day-electricity-tariff-india",
+          "verified_on": "2027-01-01",
+          "confidence": "medium",
+          "note": "Applied to energy charge as a 9am-5pm rebate weighted by the load shape; duty/surcharge applied on the reduced charge. Requires a ToD/smart meter. MERC refused to exclude rooftop-solar homes from the rebate."
+        }
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.82,
@@ -615,14 +768,30 @@
         "high_rs_per_kwh": 3.5,
         "basis": "MERC generic rooftop solar tariff (indicative)",
         "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
-        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less."
+        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less.",
+        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "MERC net-metering guidance: monthly carryover with annual APPC settlement (ProSevak Maharashtra guide, checked 2027-01-01).",
+        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
+        "verified_on": "2027-01-01",
+        "confidence": "low",
+        "note": "MERC's Dec 2026 rooftop draft proposes daily banking/time-slot treatment; base assumes annual banking at APPC export rate. MSEDCL ToD rebate applied separately where sourced."
       }
     },
     "ahmedabad": {
@@ -654,7 +823,13 @@
         "per_unit_addon": 3.72,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 25.0,
-        "note": "per_unit_addon = base FPPAS Rs 3.72/unit; variable FPPAS and duty excluded. State DISCOMs (UGVCL etc.) use different slabs."
+        "note": "per_unit_addon = base FPPAS Rs 3.72/unit; variable FPPAS and duty excluded. State DISCOMs (UGVCL etc.) use different slabs. 15% Gujarat urban electricity duty now modelled; variable FPPAS/FAC excluded.",
+        "source_url": "https://gercin.org/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.15,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.25,
@@ -662,14 +837,30 @@
         "high_rs_per_kwh": 2.8,
         "basis": "GERC / Torrent Power surplus buy-back (indicative)",
         "source": "GERC order 2585/2025 (Torrent Power Ahmedabad) and Gujarat rooftop trackers: Rs 2.25-2.80/kWh surplus buy-back for domestic rooftop solar.",
-        "note": "State DISCOMs (UGVCL etc.) may differ. GERC's 2026 amendments restrict set-off for some non-domestic categories."
+        "note": "State DISCOMs (UGVCL etc.) may differ. GERC's 2026 amendments restrict set-off for some non-domestic categories.",
+        "source_url": "https://asvenergysolutions.com/net-metering-gujarat",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "monthly_net_metering",
+        "settlement_month": null,
+        "surplus_treatment": "export_rate",
+        "source": "GERC DRES Regulations 2026 (effective 30 Oct 2026) / Torrent Power: residential surplus paid each billing cycle (ASV Energy Gujarat guide, checked 2027-01-01).",
+        "source_url": "https://asvenergysolutions.com/net-metering-gujarat",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "GERC 2026 regulations provide net metering, net billing and gross metering options; residential surplus is settled per billing cycle. State DISCOMs (UGVCL etc.) may differ."
       }
     },
     "jaipur": {
@@ -705,7 +896,13 @@
         "per_unit_addon": 1.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 0.0,
-        "note": "per_unit_addon = regulatory surcharge incl. base FPPAS Rs 1.00/unit above 100 units (Rs 0.70 up to 100). Fixed charge varies with usage (Rs 150-800/month) and is excluded."
+        "note": "per_unit_addon = regulatory surcharge incl. base FPPAS Rs 1.00/unit above 100 units (Rs 0.70 up to 100). Fixed charge varies with usage (Rs 150-800/month) and is excluded.",
+        "source_url": "https://rerc.rajasthan.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 3.26,
@@ -713,14 +910,30 @@
         "high_rs_per_kwh": 3.65,
         "basis": "JVVNL rooftop export tariff (indicative)",
         "source": "JVVNL order dated 27 Oct 2025: Rs 3.26/kWh for net metering and Rs 3.65/kWh for net billing.",
-        "note": "Rajasthan buys domestic surplus at the previous year's competitive-bid benchmark; the net-billing rate is the high case."
+        "note": "Rajasthan buys domestic surplus at the previous year's competitive-bid benchmark; the net-billing rate is the high case.",
+        "source_url": "https://solarsathi.com/blog/rajasthan-net-metering-rules-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "JVVNL order 27 Oct 2025: net-metering surplus Rs 3.26/kWh, net-billing Rs 3.65/kWh (SolarSathi Rajasthan guide, checked 2027-01-01).",
+        "source_url": "https://solarsathi.com/blog/rajasthan-net-metering-rules-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "low",
+        "note": "Annual banking/settlement period needs confirmation against the RERC/JVVNL order; net-billing rate is the high export band."
       }
     },
     "lucknow": {
@@ -752,7 +965,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 110.0,
-        "note": "FPPAS and electricity duty excluded."
+        "note": "FPPAS and electricity duty excluded.",
+        "source_url": "https://uperc.org.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.0,
@@ -760,14 +979,30 @@
         "high_rs_per_kwh": 3.0,
         "basis": "UPERC / UPPCL surplus net-metering rate (indicative)",
         "source": "UPERC RSPV Regulations (as amended to 2025) / UPPCL: Rs 2.00/kWh net-metering surplus rate; one FY 2025-26 tracker quotes Rs 3.00/kWh.",
-        "note": "Some trackers describe UP as net-billing only for new non-domestic connections; domestic PM Surya Ghar systems retain net metering."
+        "note": "Some trackers describe UP as net-billing only for new non-domestic connections; domestic PM Surya Ghar systems retain net metering.",
+        "source_url": "https://blsolarsolutions.com/net-metering-uttar-pradesh",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "UPERC RSPV Regulations (amended to 2025) / UPPCL: domestic net metering with surplus settled at Rs 2.00/kWh (BL Solar Uttar Pradesh guide, checked 2027-01-01).",
+        "source_url": "https://blsolarsolutions.com/net-metering-uttar-pradesh",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "Domestic PM Surya Ghar systems retain net metering; some new non-domestic connections are net billing. UPERC's 2026-27 domestic schedule has no ToD rates."
       }
     },
     "chandigarh": {
@@ -807,7 +1042,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 30.0,
-        "note": "Electricity duty excluded."
+        "note": "Electricity duty excluded.",
+        "source_url": "https://jercuts.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 3.61,
@@ -815,14 +1056,30 @@
         "high_rs_per_kwh": 4.0,
         "basis": "CPDL APPC for year-end surplus (indicative)",
         "source": "CPDL / JERC: APPC Rs 3.61/kWh credited for FY 2025-26 surplus (reported July 2026).",
-        "note": "Lower of APPC and feed-in tariff applies under JERC regulations; actual APPC is revised annually."
+        "note": "Lower of APPC and feed-in tariff applies under JERC regulations; actual APPC is revised annually.",
+        "source_url": "https://konarq.in/net-metering/cpdl-chandigarh",
+        "verified_on": "2027-01-01",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 3,
+        "surplus_treatment": "export_rate",
+        "source": "JERC/CPDL: year-end surplus credited at APPC (Rs 3.61/kWh FY 2025-26), lower of APPC and feed-in tariff (Konarq CPDL guide, checked 2027-01-01).",
+        "source_url": "https://konarq.in/net-metering/cpdl-chandigarh",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "note": "Lower of APPC and feed-in tariff applies; APPC is revised annually."
       }
     },
     "bhopal": {
@@ -858,7 +1115,13 @@
         "per_unit_addon": 0.0,
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 134.0,
-        "note": "Fixed charge varies with usage (Rs 81 up to 50 units, Rs 134 up to 150 units, higher above). FPPAS excluded."
+        "note": "Fixed charge varies with usage (Rs 81 up to 50 units, Rs 134 up to 150 units, higher above). FPPAS excluded.",
+        "source_url": "https://www.mperc.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "medium",
+        "fac_rs_per_kwh": 0.0,
+        "duty_pct": 0.0,
+        "free_units_kwh": 0.0
       },
       "export_credit": {
         "rate_rs_per_kwh": 2.14,
@@ -866,14 +1129,30 @@
         "high_rs_per_kwh": 2.65,
         "basis": "MPERC APPC-linked surplus credit (indicative)",
         "source": "MPERC RG-39(II) of 2024 (amended 2026); secondary sources quote APPC about Rs 2.14/kWh for 2026, with trackers ranging Rs 2.14-2.65/kWh.",
-        "note": "Surplus is credited against future bills, not paid in cash, with an October-September settlement year."
+        "note": "Surplus is credited against future bills, not paid in cash, with an October-September settlement year.",
+        "source_url": "https://sunlectric.in/learn/madhya-pradesh-rooftop-solar-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
         "rs_per_kwp": 0.0,
         "cap_rs": null,
         "source": "No universal additional state top-up encoded; verify the latest state notification.",
-        "note": "Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified."
+        "note": "No additional state top-up verified for this city; central PM Surya Ghar subsidy is modelled separately. Override state_subsidy_rs or edit this block when a current state notification is confirmed. Conditional state top-ups (e.g. Rajasthan's free-electricity-scheme top-up) are excluded. Pass state_subsidy_rs in the API or edit this block when a top-up is verified.",
+        "source_url": "https://pmsuryaghar.gov.in/",
+        "verified_on": "2027-01-01",
+        "confidence": "low"
+      },
+      "settlement": {
+        "mode": "annual_net_metering",
+        "settlement_month": 9,
+        "surplus_treatment": "carry_forward",
+        "source": "MPERC RG-39(II) of 2024 (amended 2026): monthly netting with an October-September settlement year; unused credit carried against future bills and not paid in cash (Sunlectric Madhya Pradesh guide, checked 2027-01-01).",
+        "source_url": "https://sunlectric.in/learn/madhya-pradesh-rooftop-solar-2026",
+        "verified_on": "2027-01-01",
+        "confidence": "low",
+        "note": "Carried-forward credit has no cash value in the model. APPC about Rs 2.14/kWh is recorded in the export band for reference only."
       }
     }
   }

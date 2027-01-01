@@ -61,10 +61,11 @@ def test_openapi_refs_resolve_and_new_schemas_exist():
                 walk(value)
 
     walk(spec)
-    for name in ("CompareRequest", "CompareResponse", "ComparisonRow", "Sensitivity",
-                 "ExportScenario", "TornadoRow", "ExportCreditBasis"):
+    for name in ("CompareRequest", "CompareExportRequest", "CompareResponse", "ComparisonRow",
+                 "Sensitivity", "ExportScenario", "TornadoRow", "ExportCreditBasis",
+                 "SettlementBasis", "TouConfig", "YieldDistribution", "Warning"):
         assert name in schemas, name
-    assert spec["info"]["version"] == "2.0.0"
+    assert spec["info"]["version"] == "2.1.0"
 
 
 def test_postman_collection_only_calls_documented_routes():
@@ -112,8 +113,9 @@ def test_stage56_help_lists_documented_finance_options():
                  "--tariff-escalation", "--discount-rate", "--horizon-years",
                  "--degradation-rate", "--annual-om", "--om-escalation",
                  "--inverter-replacement-year", "--inverter-replacement-cost",
-                 "--no-inverter-replacement", "--exact-sizing", "--export-csv",
-                 "--export-xlsx", "--no-plot"):
+                 "--no-inverter-replacement", "--exact-sizing", "--auto-exact-sizing",
+                 "--all-cities", "--all-cities-csv", "--all-cities-xlsx",
+                 "--export-csv", "--export-xlsx", "--no-plot"):
         assert flag in text, f"stage56 --help is missing {flag}"
 
 

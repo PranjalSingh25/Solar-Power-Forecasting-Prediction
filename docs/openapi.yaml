@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Solar ROI Prediction API
-  version: 2.0.0
+  version: 2.1.0
   description: "Validated rooftop-solar ROI projections for 12 Indian cities, built from\nNASA POWER 2016–2025 hourly\
     \ weather, pvlib PV simulation and per-site\nDISCOM slab/tier tariffs.\n\n- Canonical routes are under `/api/v1`;\
     \ legacy aliases (`/health`,\n  `/tariffs`, `/roi-report`) are kept for existing clients and marked deprecated.\n\
@@ -48,7 +48,7 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
               example:
                 status: ok
-                version: 2.0.0
+                version: 2.1.0
                 default_city: delhi
                 forecast_ready: true
                 profiles_ready:
@@ -73,7 +73,7 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
               example:
                 status: degraded
-                version: 2.0.0
+                version: 2.1.0
                 default_city: delhi
                 forecast_ready: false
                 profiles_ready: []
@@ -258,6 +258,97 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/compare-export:
+    post:
+      tags:
+      - compare
+      - export
+      summary: Export a comparison of 1-12 systems as CSV or Excel
+      description: 'Runs the same projection engine as `/api/v1/compare` for each of 1-12
+        systems and returns an attachment. `format=csv` (default) returns one comparison
+        row per system; `format=xlsx` (alias `excel`) returns a workbook with a
+        Comparison sheet. The filename is also exposed in the `X-Export-Filename`
+        response header.
+
+        '
+      operationId: exportComparison
+      parameters:
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - csv
+          - xlsx
+          - excel
+          default: csv
+        description: Output format.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompareExportRequest'
+            example:
+              systems:
+              - city: delhi
+                system_kwp: 6.0
+                install_cost_rs: 270000
+                monthly_usage_kwh: 450
+              - city: mumbai
+                system_kwp: 6.0
+                install_cost_rs: 270000
+                monthly_usage_kwh: 450
+      responses:
+        '200':
+          description: Exported comparison attachment
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment; filename="solar_comparison_<city|Nsystems>.<ext>"
+            X-Export-Filename:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Request body is not valid JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Content-Type is not application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation failed (bad format, list length or nested fields)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+        '500':
+          description: Unexpected server error (generic message, no internals)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: A city profile is missing or exact re-simulation lacks raw weather
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/roi-export:
     post:
       tags:
@@ -269,9 +360,11 @@ paths:
 
         returns a multi-sheet workbook with Summary, Annual, Monthly, Export
 
-        scenarios and Sensitivity tornado sheets. The filename is also exposed in
+        scenarios, Sensitivity tornado, Yield distribution and Yield percentiles
 
-        the `X-Export-Filename` response header.
+        sheets. The filename is also exposed in the `X-Export-Filename` response
+
+        header.
 
         '
       operationId: exportRoiReport
@@ -467,7 +560,7 @@ components:
           - degraded
         version:
           type: string
-          example: 2.0.0
+          example: 2.1.0
         default_city:
           type: string
           example: delhi
@@ -499,6 +592,7 @@ components:
       - discom
       - profile_ready
       - tariff
+      - settlement
       - export_credit
       - state_subsidy
       properties:
@@ -538,6 +632,8 @@ components:
           description: True when the Stage 4 generation profile exists on disk.
         tariff:
           $ref: '#/components/schemas/SiteTariff'
+        settlement:
+          $ref: '#/components/schemas/SettlementBasis'
         export_credit:
           $ref: '#/components/schemas/ExportCreditConfig'
         state_subsidy:
@@ -571,6 +667,18 @@ components:
         note:
           type: string
           description: Caveats (e.g. DISCOM variation, netting not modelled).
+        source_url:
+          type: string
+          description: URL of the source used to check the export rate.
+        verified_on:
+          type: string
+          description: ISO date the source was checked.
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
     StateSubsidyConfig:
       type: object
       required:
@@ -594,14 +702,123 @@ components:
           type: string
         note:
           type: string
+        source_url:
+          type: string
+        verified_on:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+    SettlementBasis:
+      type: object
+      required:
+      - mode
+      - settlement_month
+      - surplus_treatment
+      - description
+      - source
+      - source_url
+      - verified_on
+      - confidence
+      - note
+      properties:
+        mode:
+          type: string
+          enum:
+          - hourly_net_metering
+          - monthly_net_metering
+          - annual_net_metering
+          - monthly_net_billing
+          description: How exported units are netted against imports.
+        settlement_month:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 12
+          description: Month of bank settlement/carry for annual net metering.
+        surplus_treatment:
+          type: string
+          enum:
+          - export_rate
+          - lapse
+          - carry_forward
+          description: Treatment of leftover surplus at settlement.
+        description:
+          type: string
+        source:
+          type: string
+        source_url:
+          type: string
+        verified_on:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          - unverified
+        note:
+          type: string
+    TouConfig:
+      type: object
+      nullable: true
+      required:
+      - enabled
+      - slots
+      - source
+      - source_url
+      - verified_on
+      - confidence
+      properties:
+        enabled:
+          type: boolean
+        slots:
+          type: array
+          items:
+            type: object
+            required:
+            - start_hour
+            - end_hour
+            - delta_rs_per_kwh
+            properties:
+              start_hour:
+                type: integer
+              end_hour:
+                type: integer
+              delta_rs_per_kwh:
+                type: number
+        source:
+          type: string
+        source_url:
+          type: string
+        verified_on:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+        note:
+          type: string
     SiteTariff:
       type: object
       required:
       - effective_from
       - source
+      - source_url
+      - verified_on
+      - confidence
       - note
       - per_unit_addon_rs
       - surcharge_pct
+      - fac_rs_per_kwh
+      - duty_pct
+      - free_units_kwh
       - fixed_charge_rs_per_kw_month
       - slabs
       - usage_tiers
@@ -613,6 +830,16 @@ components:
         source:
           type: string
           example: DERC domestic tariff schedule FY 2021-22 (slabs unchanged through FY 2025-26)
+        source_url:
+          type: string
+        verified_on:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
         note:
           type: string
           description: Exclusions and caveats (e.g. FPPAS, fixed charges, state subsidies not applied).
@@ -624,6 +851,20 @@ components:
           type: number
           description: Fractional surcharge applied to energy charges (0.2 = 20%).
           example: 0.2
+        fac_rs_per_kwh:
+          type: number
+          description: Fuel and power purchase adjustment charge in Rs/kWh.
+          example: 0.0
+        duty_pct:
+          type: number
+          description: Electricity duty as a fraction of energy charges.
+          example: 0.0
+        free_units_kwh:
+          type: number
+          description: Monthly free units (e.g. Delhi 200 units) that waive energy charge.
+          example: 0.0
+        tou:
+          $ref: '#/components/schemas/TouConfig'
         fixed_charge_rs_per_kw_month:
           type: number
           description: Listed for transparency; fixed charges are NOT counted as savings in ROI calculations.
@@ -906,6 +1147,18 @@ components:
             reference hourly profile linearly.
 
             '
+        auto_exact_sizing:
+          type: boolean
+          default: false
+          description: 'When true, try exact pvlib re-simulation and fall back to linear
+
+            scaling of the reference profile with a visible warning when Stage 1
+
+            raw weather is unavailable. Cannot be combined with `exact_sizing`
+
+            (422).
+
+            '
         tariff_escalation:
           type: number
           minimum: 0
@@ -959,6 +1212,7 @@ components:
       - input
       - subsidy
       - result
+      - warnings
       - monthly_cashflow
       - sensitivity
       properties:
@@ -968,11 +1222,18 @@ components:
           $ref: '#/components/schemas/Subsidy'
         result:
           $ref: '#/components/schemas/RoiResult'
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Warning'
+          description: Non-fatal assumption or fallback warnings, including auto exact-sizing fallback.
         monthly_cashflow:
           type: array
           description: One row per month for horizon_years × 12 (300 rows by default).
           items:
             $ref: '#/components/schemas/MonthlyCashflowRow'
+        yield_distribution:
+          $ref: '#/components/schemas/YieldDistribution'
         sensitivity:
           $ref: '#/components/schemas/Sensitivity'
     RoiInput:
@@ -989,6 +1250,7 @@ components:
       - load_shape_hourly
       - net_metering_pct
       - export_rate_rs_per_kwh
+      - settlement_mode
       - state_subsidy_rs
       - tariff_escalation
       - discount_rate
@@ -1072,6 +1334,15 @@ components:
           type: number
           description: Effective export rate after eligibility multiplier.
           example: 5.5
+        settlement_mode:
+          type: string
+          enum:
+          - hourly_net_metering
+          - monthly_net_metering
+          - annual_net_metering
+          - monthly_net_billing
+          description: Settlement mode resolved from the site configuration.
+          example: annual_net_metering
         state_subsidy_rs:
           type: number
           example: 0.0
@@ -1238,6 +1509,9 @@ components:
       - total_kwh
       - self_consumed_kwh
       - exported_kwh
+      - retail_offset_kwh
+      - credited_export_kwh
+      - lapsed_kwh
       - co2_saved_tonnes
       - specific_yield_kwh_per_kwp
       - tariff_basis
@@ -1285,6 +1559,18 @@ components:
         exported_kwh:
           type: number
           example: 140940.4
+        retail_offset_kwh:
+          type: number
+          description: Exported units credited against retail import charges through netting.
+          example: 88417.7
+        credited_export_kwh:
+          type: number
+          description: Exported units settled at the export rate.
+          example: 51321.3
+        lapsed_kwh:
+          type: number
+          description: Surplus units lapsed under surplus_treatment=lapse.
+          example: 0.0
         co2_saved_tonnes:
           type: number
           example: 153.77
@@ -1302,6 +1588,7 @@ components:
       - source
       - note
       - net_metering_note
+      - settlement
       properties:
         discom:
           type: string
@@ -1317,8 +1604,119 @@ components:
           type: string
           example: Exports credited at 80% of the consumer's blended effective tariff; fixed charges are not counted
             as savings.
+        source_url:
+          type: string
+        verified_on:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          - unverified
+        per_unit_addon_rs:
+          type: number
+        fac_rs_per_kwh:
+          type: number
+        duty_pct:
+          type: number
+        free_units_kwh:
+          type: number
+        tou:
+          $ref: '#/components/schemas/TouConfig'
+        settlement:
+          $ref: '#/components/schemas/SettlementBasis'
         export_credit:
           $ref: '#/components/schemas/ExportCreditBasis'
+    Warning:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+          example: exact_sizing_fallback
+        message:
+          type: string
+    YieldOutcome:
+      type: object
+      required:
+      - year
+      - npv_rs
+      - payback_month
+      - irr_annual_pct
+      - net_profit_horizon_rs
+      - total_kwh
+      - specific_yield_kwh_per_kwp
+      properties:
+        year:
+          type: integer
+          example: 2018
+        npv_rs:
+          type: number
+        payback_month:
+          type: integer
+          nullable: true
+        irr_annual_pct:
+          type: number
+          nullable: true
+        net_profit_horizon_rs:
+          type: number
+        total_kwh:
+          type: number
+        specific_yield_kwh_per_kwp:
+          type: number
+    PercentileTriple:
+      type: object
+      required:
+      - p10
+      - p50
+      - p90
+      properties:
+        p10:
+          type: number
+          nullable: true
+        p50:
+          type: number
+          nullable: true
+        p90:
+          type: number
+          nullable: true
+    YieldDistribution:
+      type: object
+      required:
+      - method
+      - years
+      - outcomes
+      - percentiles
+      - base_case
+      - note
+      properties:
+        method:
+          type: string
+          example: historical_weather_years
+        years:
+          type: array
+          items:
+            type: integer
+        outcomes:
+          type: array
+          items:
+            $ref: '#/components/schemas/YieldOutcome'
+        percentiles:
+          type: object
+          description: P10/P50/P90 across historical weather years for each metric.
+          additionalProperties:
+            $ref: '#/components/schemas/PercentileTriple'
+        base_case:
+          type: object
+          additionalProperties:
+            type: number
+            nullable: true
+        note:
+          type: string
     MonthlyCashflowRow:
       type: object
       required:
@@ -1328,6 +1726,10 @@ components:
       - kwh_generated
       - self_consumed_kwh
       - exported_kwh
+      - retail_offset_kwh
+      - credited_export_kwh
+      - lapsed_kwh
+      - bank_close_kwh
       - tariff_multiplier
       - export_rate_rs_per_kwh
       - grid_savings_rs
@@ -1359,6 +1761,18 @@ components:
         exported_kwh:
           type: number
           example: 404.56
+        retail_offset_kwh:
+          type: number
+          description: Exported units netted against retail imports in that month.
+        credited_export_kwh:
+          type: number
+          description: Exported units credited at the export rate in that month.
+        lapsed_kwh:
+          type: number
+          description: Surplus units lapsed in that month.
+        bank_close_kwh:
+          type: number
+          description: Closing surplus bank balance after that month.
         tariff_multiplier:
           type: number
           example: 1.0
@@ -1431,7 +1845,7 @@ components:
           example: Solar ROI Prediction API
         version:
           type: string
-          example: 2.0.0
+          example: 2.1.0
         docs:
           type: string
         endpoints:
@@ -1628,6 +2042,19 @@ components:
           items:
             $ref: '#/components/schemas/RoiRequest'
           description: 2-6 complete ROI payloads, each validated independently.
+    CompareExportRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - systems
+      properties:
+        systems:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: '#/components/schemas/RoiRequest'
+          description: 1-12 complete ROI payloads, each validated independently.
     ComparisonRow:
       type: object
       required:
@@ -1637,6 +2064,7 @@ components:
       - system_kwp
       - install_cost_rs
       - monthly_usage_kwh
+      - settlement_mode
       - export_rate_rs_per_kwh
       - total_subsidy_rs
       - net_investment_rs
@@ -1644,13 +2072,19 @@ components:
       - payback_readable
       - payback_discounted_years
       - npv_rs
+      - npv_p10_rs
+      - npv_p50_rs
+      - npv_p90_rs
       - irr_annual_pct
       - net_profit_horizon_rs
       - total_kwh
       - self_consumed_kwh
       - exported_kwh
+      - retail_offset_kwh
+      - credited_export_kwh
       - specific_yield_kwh_per_kwp
       - co2_saved_tonnes
+      - warnings
       properties:
         label:
           type: string
@@ -1670,6 +2104,9 @@ components:
         monthly_usage_kwh:
           type: number
           example: 450.0
+        settlement_mode:
+          type: string
+          example: annual_net_metering
         export_rate_rs_per_kwh:
           type: number
           example: 5.5
@@ -1693,6 +2130,18 @@ components:
         npv_rs:
           type: number
           example: 554394.0
+        npv_p10_rs:
+          type: number
+          nullable: true
+          description: P10 NPV across historical weather years.
+        npv_p50_rs:
+          type: number
+          nullable: true
+          description: P50 NPV across historical weather years.
+        npv_p90_rs:
+          type: number
+          nullable: true
+          description: P90 NPV across historical weather years.
         irr_annual_pct:
           type: number
           nullable: true
@@ -1709,12 +2158,21 @@ components:
         exported_kwh:
           type: number
           example: 140940.4
+        retail_offset_kwh:
+          type: number
+          example: 88417.7
+        credited_export_kwh:
+          type: number
+          example: 51321.3
         specific_yield_kwh_per_kwp:
           type: number
           example: 1326.8
         co2_saved_tonnes:
           type: number
           example: 153.77
+        warnings:
+          type: string
+          description: Semicolon-joined warning messages, empty when none.
     CompareResponse:
       type: object
       required:

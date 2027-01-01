@@ -14,6 +14,7 @@ from solar_common import format_payback
 
 MONTHLY_COLUMNS = [
     "month_idx", "year", "month", "kwh_generated", "self_consumed_kwh", "exported_kwh",
+    "retail_offset_kwh", "credited_export_kwh", "lapsed_kwh", "bank_close_kwh",
     "tariff_multiplier", "export_rate_rs_per_kwh", "grid_savings_rs", "export_credit_rs",
     "om_cost_rs", "replacement_cost_rs", "net_monthly_rs", "cumulative_rs",
 ]
@@ -28,6 +29,9 @@ def annual_summary(projection: dict) -> list[dict]:
             "kwh_generated": 0.0,
             "self_consumed_kwh": 0.0,
             "exported_kwh": 0.0,
+            "retail_offset_kwh": 0.0,
+            "credited_export_kwh": 0.0,
+            "lapsed_kwh": 0.0,
             "grid_savings_rs": 0.0,
             "export_credit_rs": 0.0,
             "om_cost_rs": 0.0,
@@ -38,6 +42,9 @@ def annual_summary(projection: dict) -> list[dict]:
         y["kwh_generated"] += row["kwh_generated"]
         y["self_consumed_kwh"] += row["self_consumed_kwh"]
         y["exported_kwh"] += row["exported_kwh"]
+        y["retail_offset_kwh"] += row.get("retail_offset_kwh", 0.0)
+        y["credited_export_kwh"] += row.get("credited_export_kwh", 0.0)
+        y["lapsed_kwh"] += row.get("lapsed_kwh", 0.0)
         y["grid_savings_rs"] += row["grid_savings_rs"]
         y["export_credit_rs"] += row["export_credit_rs"]
         y["om_cost_rs"] += row["om_cost_rs"]
@@ -47,7 +54,8 @@ def annual_summary(projection: dict) -> list[dict]:
     rows = []
     for year in sorted(years):
         y = years[year]
-        for key in ("kwh_generated", "self_consumed_kwh", "exported_kwh", "grid_savings_rs",
+        for key in ("kwh_generated", "self_consumed_kwh", "exported_kwh", "retail_offset_kwh",
+                    "credited_export_kwh", "lapsed_kwh", "grid_savings_rs",
                     "export_credit_rs", "om_cost_rs", "replacement_cost_rs", "net_rs", "cumulative_rs"):
             y[key] = round(y[key], 2)
         rows.append(y)
@@ -111,6 +119,10 @@ def projection_xlsx(projection: dict) -> bytes:
     res = projection["result"]
     site = inp["site"]
     export_info = res["tariff_basis"].get("export_credit", {})
+    settlement = res["tariff_basis"].get("settlement", {})
+    tou = res["tariff_basis"].get("tou")
+    dist = (projection.get("yield_distribution") or {}).get("percentiles", {})
+    npv_dist = dist.get("npv_rs", {})
 
     ws = wb.active
     ws.title = "Summary"
@@ -126,10 +138,19 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Monthly usage baseline (kWh)", inp["monthly_usage_kwh"]),
         ("Annual usage profile (kWh)", inp["annual_usage_kwh"]),
         ("Load profile", inp["load_profile"]),
+        ("Settlement mode", settlement.get("mode") or inp.get("settlement_mode") or ""),
+        ("Settlement surplus treatment", settlement.get("surplus_treatment") or ""),
+        ("Settlement source", settlement.get("source") or ""),
+        ("Settlement source URL", settlement.get("source_url") or ""),
+        ("Settlement verified on", settlement.get("verified_on") or ""),
+        ("Settlement confidence", settlement.get("confidence") or ""),
         ("Export rate - effective (Rs/kWh)", inp["export_rate_rs_per_kwh"]),
         ("Export rate - site base (Rs/kWh)", export_info.get("rate_rs_per_kwh")),
         ("Export credit basis", export_info.get("basis") or ""),
         ("Export credit source", export_info.get("source") or ""),
+        ("Export credit source URL", export_info.get("source_url") or ""),
+        ("Export credit verified on", export_info.get("verified_on") or ""),
+        ("Export credit confidence", export_info.get("confidence") or ""),
         ("Export eligibility multiplier", inp["net_metering_pct"]),
         ("Tariff escalation", inp["tariff_escalation"]),
         ("Discount rate", inp["discount_rate"]),
@@ -144,15 +165,29 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Payback - discounted (years)", res["payback_discounted_years"]),
         ("Net profit over horizon (Rs)", res["net_profit_horizon_rs"]),
         ("NPV (Rs)", res["npv_rs"]),
+        ("Historical-year NPV P10 (Rs)", npv_dist.get("p10")),
+        ("Historical-year NPV P50 (Rs)", npv_dist.get("p50")),
+        ("Historical-year NPV P90 (Rs)", npv_dist.get("p90")),
         ("Annual IRR (%)", res["irr_annual_pct"]),
         ("Total generation (kWh)", res["total_kwh"]),
         ("Self-consumed (kWh)", res["self_consumed_kwh"]),
         ("Exported (kWh)", res["exported_kwh"]),
+        ("Retail-offset exports (kWh)", res.get("retail_offset_kwh")),
+        ("Credited exports (kWh)", res.get("credited_export_kwh")),
+        ("Lapsed surplus (kWh)", res.get("lapsed_kwh")),
         ("Specific yield (kWh/kWp/yr)", res["specific_yield_kwh_per_kwp"]),
         ("CO2 avoided (tonnes)", res["co2_saved_tonnes"]),
         ("Tariff basis effective from", res["tariff_basis"].get("effective_from") or ""),
         ("Tariff source", res["tariff_basis"].get("source") or ""),
+        ("Tariff source URL", res["tariff_basis"].get("source_url") or ""),
+        ("Tariff verified on", res["tariff_basis"].get("verified_on") or ""),
+        ("Tariff confidence", res["tariff_basis"].get("confidence") or ""),
+        ("Fuel adjustment (Rs/kWh)", res["tariff_basis"].get("fac_rs_per_kwh", 0.0)),
+        ("Electricity duty (%)", res["tariff_basis"].get("duty_pct", 0.0) * 100),
+        ("Free units (kWh/month)", res["tariff_basis"].get("free_units_kwh", 0.0)),
+        ("ToU schedule", (tou or {}).get("note") or ("Not applied (no sourced schedule for this site)" if not tou else "")),
         ("Export note", res["tariff_basis"].get("net_metering_note") or ""),
+        ("Warnings", " | ".join(w.get("message", "") for w in projection.get("warnings", []))),
         ("Disclaimer", "Indicative estimate only. Verify tariffs, export rules and site conditions before investing."),
     ]
     write_rows(ws, ["Metric", "Value"], [[k, v] for k, v in summary_rows])
@@ -166,9 +201,11 @@ def projection_xlsx(projection: dict) -> bytes:
     annual = annual_summary(projection)
     write_rows(
         ws,
-        ["Year", "Generation kWh", "Self-used kWh", "Exported kWh", "Bill savings Rs",
-         "Export credit Rs", "O&M Rs", "Replacement Rs", "Net Rs", "Cumulative Rs"],
+        ["Year", "Generation kWh", "Self-used kWh", "Exported kWh", "Retail-offset kWh",
+         "Credited export kWh", "Lapsed kWh", "Bill savings Rs", "Export credit Rs",
+         "O&M Rs", "Replacement Rs", "Net Rs", "Cumulative Rs"],
         [[r["year"], r["kwh_generated"], r["self_consumed_kwh"], r["exported_kwh"],
+          r["retail_offset_kwh"], r["credited_export_kwh"], r["lapsed_kwh"],
           r["grid_savings_rs"], r["export_credit_rs"], r["om_cost_rs"],
           r["replacement_cost_rs"], r["net_rs"], r["cumulative_rs"]] for r in annual],
     )
@@ -200,9 +237,87 @@ def projection_xlsx(projection: dict) -> bytes:
           t["irr_low_pct"], t["irr_high_pct"]] for t in tornado],
     )
 
+    ws = wb.create_sheet("Yield distribution")
+    dist = projection.get("yield_distribution")
+    if dist:
+        write_rows(
+            ws,
+            ["Year", "NPV Rs", "Payback months", "IRR %", "Net profit Rs",
+             "Total kWh", "Specific yield kWh/kWp/yr"],
+            [[o["year"], o["npv_rs"], o["payback_month"], o["irr_annual_pct"],
+              o["net_profit_horizon_rs"], o["total_kwh"], o["specific_yield_kwh_per_kwp"]]
+             for o in dist.get("outcomes", [])],
+        )
+        pct = dist.get("percentiles", {})
+        ws2 = wb.create_sheet("Yield percentiles")
+        write_rows(
+            ws2,
+            ["Metric", "P10", "P50", "P90"],
+            [[name, vals.get("p10"), vals.get("p50"), vals.get("p90")]
+             for name, vals in pct.items()],
+        )
+    else:
+        write_rows(ws, ["Note"], [["No historical-year profiles were supplied for this projection."]])
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def comparison_xlsx(rows: list[dict]) -> bytes:
+    """Excel workbook for a comparison / all-cities batch (bytes)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Comparison"
+    columns: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in columns:
+                columns.append(key)
+    ws.append(columns)
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="DCEBE5")
+    for row in rows:
+        ws.append([row.get(c, "") for c in columns])
+    for column_cells in ws.columns:
+        width = max(len(str(c.value)) if c.value is not None else 0 for c in column_cells)
+        ws.column_dimensions[column_cells[0].column_letter].width = min(max(width + 2, 12), 48)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def comparison_bytes(rows: list[dict], fmt: str) -> tuple[bytes, str, str]:
+    """Return ``(content, content_type, extension)`` for a comparison export."""
+    fmt = (fmt or "").lower().lstrip(".")
+    if fmt == "csv":
+        return comparison_csv(rows).encode("utf-8"), "text/csv; charset=utf-8", "csv"
+    if fmt in ("xlsx", "excel"):
+        return (comparison_xlsx(rows),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx")
+    raise ValueError("format must be 'csv' or 'xlsx'")
+
+
+def comparison_filename(rows: list[dict], ext: str) -> str:
+    if len(rows) == 1:
+        city = rows[0].get("city", "system")
+        return f"solar_comparison_{city}.{ext}"
+    return f"solar_comparison_{len(rows)}systems.{ext}"
+
+
+def write_comparison_export(rows: list[dict], path: str | Path) -> Path:
+    path = Path(path)
+    fmt = path.suffix.lower().lstrip(".")
+    if fmt not in ("csv", "xlsx"):
+        raise ValueError("Export path must end in .csv or .xlsx")
+    content, _, _ = comparison_bytes(rows, fmt)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
 
 
 def export_bytes(projection: dict, fmt: str) -> tuple[bytes, str, str]:

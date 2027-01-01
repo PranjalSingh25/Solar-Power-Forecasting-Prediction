@@ -39,11 +39,14 @@ jobs:
           spec = yaml.safe_load(pathlib.Path("docs/openapi.yaml").read_text(encoding="utf-8"))
           assert spec["openapi"].startswith("3."), spec.get("openapi")
           for path in ("/api/v1/health", "/api/v1/sites", "/api/v1/roi-report",
-                       "/api/v1/compare", "/api/v1/roi-export", "/"):
+                       "/api/v1/compare", "/api/v1/compare-export",
+                       "/api/v1/roi-export", "/"):
               assert path in spec["paths"], f"missing OpenAPI path {path}"
-          for schema in ("RoiRequest", "CompareRequest", "CompareResponse", "Sensitivity"):
+          for schema in ("RoiRequest", "CompareRequest", "CompareExportRequest",
+                         "CompareResponse", "ComparisonRow", "Sensitivity",
+                         "YieldDistribution", "SettlementBasis"):
               assert schema in spec["components"]["schemas"], f"missing schema {schema}"
-          assert spec["info"]["version"] == "2.0.0"
+          assert spec["info"]["version"] == "2.1.0"
           collection = json.loads(pathlib.Path("docs/solar_roi.postman_collection.json").read_text(encoding="utf-8"))
           assert collection["info"]["schema"].endswith("v2.1.0/collection.json")
           print(f"OpenAPI OK ({len(spec['paths'])} paths); Postman collection OK ({len(collection['item'])} folders)")

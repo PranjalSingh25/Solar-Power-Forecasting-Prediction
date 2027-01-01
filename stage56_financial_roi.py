@@ -27,16 +27,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from reporting import write_export
+from reporting import write_comparison_export, write_export
 from solar_common import (
     BASE_DIR,
     city_key,
+    comparison_row,
     get_site,
     load_config,
-    load_site_profile,
     project_system,
 )
-from sizing import ResimulationUnavailable, load_or_resimulate_profile
+from sizing import ResimulationUnavailable, resolve_profile
 
 DATA_DIR = BASE_DIR / "data"
 PROCESSED_DIR = Path(os.environ.get("SOLAR_PROCESSED_DIR", DATA_DIR / "processed"))
@@ -89,6 +89,7 @@ class SystemSpec:
     load_profile: str | None = None
     monthly_usage_profile_kwh: list[float] | None = None
     exact_sizing: bool = False
+    auto_exact_sizing: bool = False
 
 
 def compute_roi(spec: SystemSpec, config: dict | None = None,
@@ -96,10 +97,11 @@ def compute_roi(spec: SystemSpec, config: dict | None = None,
     """Run the shared projection for ``spec`` using the site's generated profile."""
     config = config or load_config()
     city = city_key(spec.city)
-    if spec.exact_sizing:
-        profile = load_or_resimulate_profile(city, spec.system_kwp, config, sites_dir)
-    else:
-        profile = load_site_profile(city, sites_dir)
+    profile, sizing_warnings = resolve_profile(
+        city, spec.system_kwp, config, sites_dir,
+        exact_sizing=spec.exact_sizing,
+        auto_exact_sizing=spec.auto_exact_sizing,
+    )
 
     kwargs = {
         "config": config,
@@ -109,6 +111,7 @@ def compute_roi(spec: SystemSpec, config: dict | None = None,
         "monthly_usage_kwh": spec.monthly_usage_kwh,
         "monthly_profile": profile["monthly"],
         "hourly_kwh_per_kwp": profile["hourly"],
+        "yearly_hourly_profiles": profile.get("yearly_hourly"),
         "site_meta": profile["meta"],
     }
     for field in _OPTIONAL_FIELDS:
@@ -119,6 +122,8 @@ def compute_roi(spec: SystemSpec, config: dict | None = None,
         kwargs["inverter_replacement_year"] = None
 
     projection = project_system(**kwargs)
+    if sizing_warnings:
+        projection["warnings"] = list(projection.get("warnings", [])) + sizing_warnings
     df = pd.DataFrame(projection["monthly_cashflow"])
     if write_csv:
         df.to_csv(ROI_CSV, index=False)
@@ -137,7 +142,7 @@ def plot_roi(result: dict) -> Path:
     inp = result["input"]
     res = result["result"]
 
-    fig, axes = plt.subplots(2, 3, figsize=(19, 10))
+    fig, axes = plt.subplots(2, 4, figsize=(25, 10))
     fig.suptitle(
         f"Solar ROI Analysis - {inp['system_kwp']:.2f} kWp in {inp['site']['name']} "
         f"({res['horizon_years']}-year horizon)",
@@ -244,6 +249,49 @@ def plot_roi(result: dict) -> Path:
         ax.set_title("NPV Sensitivity Tornado")
     ax.grid(True, axis="x", alpha=0.3)
 
+    # 7. Historical weather-year outcome distribution (NPV by year + P10/P50/P90)
+    ax = axes[6]
+    dist = result.get("yield_distribution") or {}
+    outcomes = dist.get("outcomes") or []
+    if outcomes:
+        labels = [str(o["year"]) for o in outcomes]
+        npvs = [float(o["npv_rs"]) / 1e5 for o in outcomes]
+        ax.bar(labels, npvs, color="#8e6bbf", alpha=0.85)
+        pct = (dist.get("percentiles") or {}).get("npv_rs") or {}
+        colors = {"p10": "#c0392b", "p50": "#2980b9", "p90": "#27ae60"}
+        for key in ("p10", "p50", "p90"):
+            if pct.get(key) is not None:
+                ax.axhline(float(pct[key]) / 1e5, color=colors[key], linestyle="--",
+                           linewidth=1.2, label=key.upper())
+        ax.set_title("Historical-year NPV by Weather Year (Rs lakh)")
+        ax.set_ylabel("NPV (Rs lakh)")
+        ax.tick_params(axis="x", labelsize=8)
+        ax.legend(fontsize=7)
+    else:
+        ax.text(0.5, 0.5, "Historical distribution not available", ha="center", va="center")
+        ax.set_title("Historical-year NPV distribution")
+    ax.grid(True, axis="y", alpha=0.3)
+
+    # 8. Settlement / provenance summary
+    ax = axes[7]
+    ax.axis("off")
+    basis = res.get("tariff_basis", {})
+    settlement = basis.get("settlement") or {}
+    dist_pct = (result.get("yield_distribution") or {}).get("percentiles") or {}
+    npv_pct = dist_pct.get("npv_rs") or {}
+    tou = basis.get("tou")
+    lines = [
+        f"Settlement: {settlement.get('mode', inp.get('settlement_mode', 'n/a'))}",
+        f"Surplus: {settlement.get('surplus_treatment', 'n/a')}",
+        f"Confidence: {settlement.get('confidence', 'unverified')}",
+        f"Tariff confidence: {basis.get('confidence', 'unverified')}",
+        f"ToU: {'configured' if tou else 'not applied'}",
+        f"NPV P10/P50/P90 (Rs): {npv_pct.get('p10', 'n/a')} / {npv_pct.get('p50', 'n/a')} / {npv_pct.get('p90', 'n/a')}",
+    ]
+    for warning in result.get("warnings", []):
+        lines.append("WARNING: " + warning.get("message", ""))
+    ax.text(0.0, 1.0, "\n".join(lines), va="top", ha="left", fontsize=8, wrap=True)
+
     fig.tight_layout()
     out_path = PLOT_DIR / "roi_analysis.png"
     fig.savefig(out_path, dpi=130, bbox_inches="tight")
@@ -258,6 +306,9 @@ def print_summary(result: dict) -> None:
     r = result["result"]
     site = inp["site"]
     export_info = r["tariff_basis"].get("export_credit", {})
+    settlement = r["tariff_basis"].get("settlement", {})
+    dist = result.get("yield_distribution") or {}
+    dist_pct = (dist.get("percentiles") or {})
 
     print("\n" + "=" * 68)
     print("  SOLAR ROI ANALYSIS REPORT")
@@ -277,6 +328,11 @@ def print_summary(result: dict) -> None:
           f"(annual {inp['annual_usage_kwh']:,.0f} kWh; load profile {inp['load_profile']})")
     print(f"  Export credit:         Rs {inp['export_rate_rs_per_kwh']:.2f}/kWh effective "
           f"(site Rs {export_info.get('rate_rs_per_kwh', 'n/a')}/kWh, eligibility {inp['net_metering_pct'] * 100:.0f}%)")
+    print(f"  Settlement:            {settlement.get('mode', inp.get('settlement_mode', 'n/a'))} "
+          f"(surplus: {settlement.get('surplus_treatment', 'n/a')}, confidence: "
+          f"{settlement.get('confidence', 'unverified')})")
+    print(f"  Tariff basis:          confidence {r['tariff_basis'].get('confidence', 'unverified')}, "
+          f"ToU {'configured' if r['tariff_basis'].get('tou') else 'not applied'}")
     print(f"  Tariff escalation:     {inp['tariff_escalation'] * 100:.1f}%/yr | discount {inp['discount_rate'] * 100:.1f}%/yr")
     print("-" * 68)
     print(f"  PAYBACK PERIOD:        {r['payback_readable']}  (discounted: "
@@ -287,6 +343,14 @@ def print_summary(result: dict) -> None:
     print("-" * 68)
     print(f"  Total generation:      {r['total_kwh']:,.0f} kWh  ({r['specific_yield_kwh_per_kwp']:,.0f} kWh/kWp/yr)")
     print(f"  Self-consumed:         {r['self_consumed_kwh']:,.0f} kWh | exported: {r['exported_kwh']:,.0f} kWh")
+    print(f"  Retail-offset exports: {r.get('retail_offset_kwh', 0):,.0f} kWh | "
+          f"credited: {r.get('credited_export_kwh', 0):,.0f} kWh | lapsed: {r.get('lapsed_kwh', 0):,.0f} kWh")
+    npv_pct = dist_pct.get("npv_rs") or {}
+    if dist:
+        print(f"  Historical-year NPV:   P10 Rs {npv_pct.get('p10', 'n/a')} | P50 Rs {npv_pct.get('p50', 'n/a')} "
+              f"| P90 Rs {npv_pct.get('p90', 'n/a')} ({len(dist.get('years', []))} weather years)")
+    for warning in result.get("warnings", []):
+        print(f"  WARNING:               {warning.get('message', warning)}")
     print(f"  CO2 offset:            {r['co2_saved_tonnes']:,.1f} tonnes")
     print(f"  Discom / tariff basis: {site.get('discom')} (from {r['tariff_basis']['effective_from']})")
     scenarios = result.get("sensitivity", {}).get("export_compensation", {}).get("scenarios", [])
@@ -362,16 +426,31 @@ def main(argv=None) -> int:
     parser.add_argument("--no-inverter-replacement", action="store_true", dest="no_inverter_replacement")
     parser.add_argument("--exact-sizing", action="store_true", dest="exact_sizing",
                         help="re-run pvlib for this kWp with auto-sized inverter (needs Stage 1 raw weather)")
+    parser.add_argument("--auto-exact-sizing", action="store_true", dest="auto_exact_sizing",
+                        help="re-run pvlib when raw weather is cached, else fall back to linear scaling with a warning")
+    parser.add_argument("--all-cities", action="store_true", dest="all_cities",
+                        help="run every configured city with the same inputs and write batch CSV/XLSX output")
+    parser.add_argument("--all-cities-csv", nargs="?", const="", default=None, dest="all_cities_csv",
+                        help="write all-cities comparison CSV (optional path)")
+    parser.add_argument("--all-cities-xlsx", nargs="?", const="", default=None, dest="all_cities_xlsx",
+                        help="write all-cities comparison Excel file (optional path)")
     parser.add_argument("--export-csv", nargs="?", const="", default=None, dest="export_csv",
                         help="write monthly cash flows to CSV (optional path)")
     parser.add_argument("--export-xlsx", nargs="?", const="", default=None, dest="export_xlsx",
                         help="write multi-sheet Excel report (optional path)")
     parser.add_argument("--no-plot", action="store_true", dest="no_plot")
     args = parser.parse_args(argv)
+    if args.exact_sizing and args.auto_exact_sizing:
+        parser.error("--exact-sizing and --auto-exact-sizing cannot be combined")
 
     print("=== Stage 5+6: Financial Model & ROI Engine ===")
-    interactive = args.kwp is None
-    if interactive:
+    interactive = args.kwp is None and not args.all_cities
+    if args.all_cities:
+        city = None
+        kwp = args.kwp if args.kwp is not None else float(config.get("default_system_kwp", 6.0))
+        install_cost = args.install_cost if args.install_cost is not None else kwp * 45_000
+        usage = args.monthly_usage if args.monthly_usage is not None else 450.0
+    elif interactive:
         print("System details (press Enter for defaults):\n")
         city = _ask("City", default_city, str)
         kwp = _ask("System size (kWp)", float(config.get("default_system_kwp", 6.0)))
@@ -379,9 +458,55 @@ def main(argv=None) -> int:
         usage = _ask("Monthly electricity use (kWh)", 450.0)
     else:
         city = city_key(args.city or default_city)
-        kwp = args.kwp
+        kwp = args.kwp if args.kwp is not None else float(config.get("default_system_kwp", 6.0))
         install_cost = args.install_cost if args.install_cost is not None else kwp * 45_000
         usage = args.monthly_usage if args.monthly_usage is not None else 450.0
+
+    if args.all_cities:
+        rows = []
+        for key in config["sites"]:
+            spec = SystemSpec(
+                system_kwp=kwp,
+                install_cost_rs=install_cost,
+                city=key,
+                monthly_usage_kwh=usage,
+                net_metering_pct=args.net_metering_pct,
+                annual_om_rs=args.annual_om,
+                tariff_escalation=args.tariff_escalation,
+                discount_rate=args.discount_rate,
+                horizon_years=args.horizon_years,
+                degradation_rate=args.degradation_rate,
+                om_escalation=args.om_escalation,
+                inverter_replacement_year=args.inverter_replacement_year,
+                inverter_replacement_cost_rs=args.inverter_replacement_cost,
+                disable_inverter_replacement=args.no_inverter_replacement,
+                export_rate_rs_per_kwh=args.export_rate,
+                state_subsidy_rs=args.state_subsidy,
+                load_profile=args.load_profile,
+                monthly_usage_profile_kwh=args.monthly_profile,
+                exact_sizing=args.exact_sizing,
+                auto_exact_sizing=args.auto_exact_sizing,
+            )
+            try:
+                projection = compute_roi(spec, config, write_csv=False)
+            except ResimulationUnavailable as exc:
+                print(f"ERROR [{key}]: {exc}", file=sys.stderr)
+                return 2
+            rows.append(comparison_row(projection))
+            row = rows[-1]
+            print(f"  {key:12s} {row['system_kwp']:5.2f} kWp | payback {str(row['payback_readable']):>12s} | "
+                  f"NPV Rs {row['npv_rs']:>10,.0f} | IRR {str(row['irr_annual_pct']):>6s}% | "
+                  f"settlement {row['settlement_mode']}")
+        csv_path = (Path(args.all_cities_csv) if args.all_cities_csv
+                    else PROCESSED_DIR / "roi_all_cities.csv")
+        xlsx_path = (Path(args.all_cities_xlsx) if args.all_cities_xlsx
+                     else PROCESSED_DIR / "roi_all_cities.xlsx")
+        write_comparison_export(rows, csv_path)
+        write_comparison_export(rows, xlsx_path)
+        print(f"  Batch CSV export  -> {csv_path}")
+        print(f"  Batch XLSX export -> {xlsx_path}")
+        print("  Estimates only - verify tariff slabs, settlement rules and site conditions before investing.")
+        return 0
 
     key = city_key(city)
     get_site(key, config)  # raises KeyError with the supported list
@@ -405,6 +530,7 @@ def main(argv=None) -> int:
         load_profile=args.load_profile,
         monthly_usage_profile_kwh=args.monthly_profile,
         exact_sizing=args.exact_sizing,
+        auto_exact_sizing=args.auto_exact_sizing,
     )
     try:
         result = compute_roi(spec, config)
