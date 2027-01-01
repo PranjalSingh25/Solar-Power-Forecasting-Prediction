@@ -1,7 +1,7 @@
 # Product Requirements Document — Solar ROI Predictor
 
-**Status:** Implemented (v2.0.0)
-**Last updated:** 2026-12-30
+**Status:** Implemented (v2.1.0)
+**Last updated:** 2027-01-01
 **Scope:** Indian residential rooftop solar (PM Surya Ghar, net metering, domestic DISCOM tariffs)
 
 ## 1. Problem
@@ -16,11 +16,14 @@ This product provides a transparent, reproducible, locally runnable calculator a
 - Make a city selection change the physical generation profile, not only the tariff.
 - Apply physics-based losses and identify the exact weather file and coordinates behind every number.
 - Use real, dated DISCOM slab/tier tariff schedules rather than a flat national tariff.
-- Value exported surplus at each site's configured Rs/kWh export rate (with low/base/high bands), not a percentage of the retail tariff.
+- Value exported surplus at each site's configured Rs/kWh export rate (with low/base/high bands), not a percentage of the retail tariff, and apply explicit settlement modes (hourly/monthly/annual net metering, monthly net billing) and surplus treatments (export rate, lapse, carry-forward).
 - Model PM Surya Ghar subsidy, configurable state top-ups, panel degradation, escalating O&M, inverter replacement, hourly self-consumption against a load profile and optional seasonal usage profile.
-- Quantify uncertainty with low/base/high export-rate scenarios and a one-at-a-time NPV tornado.
-- Expose a strict, well-documented JSON API and a usable browser dashboard that share one financial engine with the CLI, with side-by-side system comparison and CSV/Excel export.
-- Support exact per-system pvlib re-simulation (auto-sized inverter, cached) as an opt-in alternative to linear kWp scaling.
+- Model tariff components (per-unit add-on, surcharge, FAC, electricity duty, free units) and load-shape-weighted ToU deltas only where a sourced schedule is configured.
+- Attach source URL, verification date and confidence flags to tariff, export-credit, settlement and state-subsidy assumptions; surface them in responses, CLI and dashboard.
+- Quantify uncertainty with low/base/high export-rate scenarios, a one-at-a-time NPV tornado and a historical-weather-year outcome distribution (P10/P50/P90 per year) while keeping multi-year climatology as the base case.
+- Expose a strict, well-documented JSON API and a usable browser dashboard that share one financial engine with the CLI, with side-by-side system comparison (including warnings and distribution percentiles) and CSV/Excel export for both single projections and comparisons.
+- Support exact per-system pvlib re-simulation (auto-sized inverter, cached) as an opt-in alternative to linear kWp scaling, plus an auto mode that falls back with a visible warning when raw weather is unavailable.
+- Support batch all-cities CLI runs with shared inputs and CSV/XLSX comparison output.
 - Keep the test suite reliable offline using synthetic profiles, and validate real generated artifacts when present.
 
 ## 3. Non-goals
@@ -29,7 +32,8 @@ This product provides a transparent, reproducible, locally runnable calculator a
 - Site surveying, LiDAR horizon measurement, or CAD/roof layout design.
 - Commercial/industrial, agricultural, or utility-scale solar economics.
 - Tax depreciation, loans/EMI or financing structures.
-- Time-of-use (ToU) tariffs until verified state ToU schedules are added; rates must not be fabricated.
+- ToU schedules beyond sourced ones: only Pune/MSEDCL has a verified daytime rebate encoded (9am-5pm, -Rs 0.85/kWh, source URL and date in config); rates are never fabricated for other cities.
+- Unverified state top-ups or settlement rules: every block carries a source, verification date and confidence flag; low/medium confidence values remain clearly flagged and are not independently official-verified.
 - Multi-user accounts, persistent storage, billing, or public-internet hardening.
 - Guaranteeing DISCOM tariff/export-rate accuracy; rates are indicative and sourced in config with explicit caveats.
 
@@ -49,11 +53,12 @@ This product provides a transparent, reproducible, locally runnable calculator a
 4. As a user, I understand the tariff and export basis (DISCOM, effective date, source, caveats/exclusions) behind my result.
 5. As an installer, I call `POST /api/v1/roi-report` with a city and system size and receive the same numbers as the CLI.
 6. As an installer, I add 2–6 saved systems and call `POST /api/v1/compare` to see side-by-side payback/NPV/IRR and the best option per metric.
-7. As an installer, I download a projection as CSV or a multi-sheet Excel workbook from the dashboard or `POST /api/v1/roi-export`.
-8. As an installer, I double the system size and see generation and subsidy scale as expected; when I need inverter clipping accounted for, I opt into exact re-simulation.
-9. As an API consumer, I receive a structured `422` listing every invalid/missing/unknown field instead of a stack trace or a silent fallback.
-10. As an operator, I can fetch/simulate/build profiles for one city or all cities, and the API reports `503` if a profile or required raw weather is missing.
-11. As a maintainer, I can run `pytest` offline and know the old bugs (wrong-location data, kWp ignored, free-form inputs, exploding IRR, generic city, static dashboard, export credited at retail tariff) cannot return.
+7. As an installer, I download a projection as CSV or a multi-sheet Excel workbook from the dashboard or `POST /api/v1/roi-export`, and download a comparison CSV/XLSX from the dashboard or `POST /api/v1/compare-export`.
+8. As an installer, I double the system size and see generation and subsidy scale as expected; when I need inverter clipping accounted for, I opt into exact re-simulation, or use auto exact sizing which warns and falls back when raw weather is unavailable.
+9. As an API consumer, I receive a structured `422` listing every invalid/missing/unknown field instead of a stack trace or a silent fallback, and non-fatal assumptions (e.g. exact-sizing fallback) appear in `warnings`.
+10. As an operator, I can fetch/simulate/build profiles for one city or all cities, run the CLI across all cities in one command, and the API reports `503` if a profile or explicitly required raw weather is missing.
+11. As an analyst, I see the site's settlement mode/surplus treatment and source provenance/confidence, and the historical-year P10/P50/P90 distribution alongside the base-case result.
+12. As a maintainer, I can run `pytest` offline and know the old bugs (wrong-location data, kWp ignored, free-form inputs, exploding IRR, generic city, static dashboard, export credited at retail tariff) cannot return.
 
 ## 6. Functional Requirements
 
@@ -61,7 +66,9 @@ This product provides a transparent, reproducible, locally runnable calculator a
 
 - Single source of truth for API port, default city/system size, weather range/parameters/completeness threshold, system design (module, strings, modules per string, inverter selection mode, DC/AC target, tilt rule, azimuth, temperature model, horizon ring, loss percentages), forecast horizon/degradation, finance defaults, load profiles and per-site export/state-subsidy data.
 - 12 sites only: `delhi`, `mumbai`, `bangalore`, `hyderabad`, `chennai`, `kolkata`, `pune`, `ahmedabad`, `jaipur`, `lucknow`, `chandigarh`, `bhopal`. No `generic` site.
-- Each site defines name, latitude, longitude, altitude, timezone, tilt, azimuth, DISCOM, a tariff object with `effective_from`, `source`, `note`, slab or usage-tier table, surcharge/add-on and fixed charge, an `export_credit` block (`rate_rs_per_kwh`, `low_rs_per_kwh`, `high_rs_per_kwh`, `basis`, `source`, `note`) and a `state_subsidy` block (`fixed_rs`, `rs_per_kwp`, `cap_rs`, `source`, `note`, defaulting to zero).
+- Each site defines name, latitude, longitude, altitude, timezone, tilt, azimuth, DISCOM, a tariff object with `effective_from`, `source`, `source_url`, `verified_on`, `confidence`, `note`, slab or usage-tier table, `per_unit_addon`, `surcharge_pct`, `fac_rs_per_kwh`, `duty_pct`, `free_units_kwh`, fixed charge and an optional sourced `tou` block; a `settlement` block (`mode`, `settlement_month`, `surplus_treatment`, `source`, `source_url`, `verified_on`, `confidence`, `note`); an `export_credit` block (`rate_rs_per_kwh`, `low_rs_per_kwh`, `high_rs_per_kwh`, `basis`, `source`, `note`, `source_url`, `verified_on`, `confidence`); and a `state_subsidy` block (`fixed_rs`, `rs_per_kwp`, `cap_rs`, `source`, `note`, `source_url`, `verified_on`, `confidence`, defaulting to zero).
+- Settlement modes: `hourly_net_metering`, `monthly_net_metering`, `annual_net_metering`, `monthly_net_billing`; surplus treatments: `export_rate`, `lapse`, `carry_forward`. Invalid modes/treatments are rejected.
+- ToU is enabled only where a sourced schedule exists (currently `pune`: 9am-5pm, -Rs 0.85/kWh from `https://bijli.shivrajsinh.in/blog/time-of-day-electricity-tariff-india`); its delta is applied to energy charges weighted by the load shape.
 - Tariff tables must be progressive, end in an open-ended slab (`upto_kwh: null`), and have strictly increasing finite breakpoints.
 - Finance has `net_metering_pct: 1.0` (export eligibility multiplier), named 24-hour `load_profiles` (normalised to sum to 1), `default_load_profile: residential`, and the legacy `load_shape_hourly` kept in sync.
 
@@ -91,6 +98,7 @@ This product provides a transparent, reproducible, locally runnable calculator a
 - Normalise shaded AC power to kWh per kWp and keep complete local years only (10 years: 2016–2025).
 - Produce per-site `data/processed/sites/<city>.json` containing: coordinates and provenance, 12 monthly rows (`month`, `kwh_per_kwp`, `p50_kwh_per_kwp`, `p90_kwh_per_kwp`), annual mean/P50/P90 kWh/kWp, years used, representative year, representative-year hourly filename and checksum/provenance fields.
 - Produce `<city>_hourly_1kwp.csv.gz` for the representative year (closest to median annual yield), reindexed to a full calendar year on the same minute offset as the local timestamps (8,760 rows; 8,784 in a leap year), with missing boundary night hours zero-filled.
+- Persist per-year hourly 1 kWp profiles to `<city>_hourly_1kwp_by_year.csv.gz` and record `yearly_hourly_file` plus `by_year_monthly_kwh_per_kwp` in site metadata so the financial engine can compute historical-weather-year outcomes.
 - Save `plots/<city>_forecast.png` showing the 10-year monthly profile with spread.
 - Monthly profile values must be positive, months 1–12 in order, P50 ≤ P90, and monthly sums consistent with annual yield.
 - Export a shared `profile_from_processed(...)` helper so exact re-simulation reuses identical profile-building logic without overwriting the reference profile by default.
@@ -99,16 +107,18 @@ This product provides a transparent, reproducible, locally runnable calculator a
 
 - Validate all inputs and raise `ValueError` on non-finite, wrong-type, out-of-range values (the API maps these to `422`).
 - PM Surya Ghar subsidy: ₹30k ≤1 kWp, ₹60k ≤2 kWp, ₹78k ≤3 kWp, +₹9k per additional kWp up to 10 kWp (cap ₹1,41,000). State subsidy: configured per site (`fixed_rs + rs_per_kwp × kWp`, optional cap) or overridden with `state_subsidy_rs`; default zero. Total subsidy is PM Surya Ghar + state subsidy and net cost is clamped at 0.
-- Energy charge: progressive slabs or usage-tier table selected by total monthly units; apply `per_unit_addon` per unit and `surcharge_pct` on energy charges. Fixed charges are excluded from savings.
+- Energy charge: progressive slabs or usage-tier table selected by total monthly units; apply `per_unit_addon` per unit, `fac_rs_per_kwh` per unit, `free_units_kwh` waiver, then `surcharge_pct` and `duty_pct`; an optional sourced ToU delta is weighted by the 24-hour load shape and applied to the energy charge. Fixed charges are excluded from savings.
 - Blended tariff: average effective rate at a given usage, used for self-consumed bill savings, not for exports.
-- Export credit: `exported_kwh × (effective export_rate_rs_per_kwh) × tariff_multiplier × net_metering_pct`, where `export_rate_rs_per_kwh` is the site's configured base (or request override), the tariff multiplier tracks escalation, and `net_metering_pct` is an eligibility multiplier defaulting to 1.0. No retail-tariff fraction is applied.
+- Settlement: exported units are handled by the site's settlement mode. Annual net metering banks exports and draws them against later imports within the financial year, with leftover surplus at `settlement_month` credited at the export rate, lapsed or carried forward according to `surplus_treatment`. Monthly modes settle within each month; hourly net metering credits every exported unit; monthly net billing pays exports at the export rate with no retail offset. Invalid settlement config raises `ValueError`.
+- Export credit core formula for credited surplus remains `exported_kwh × site_export_rate × tariff_multiplier × net_metering_pct`, where the eligible credited export units depend on settlement mode/treatment; retail-offset exports are valued at the avoided bill, and lapsed units earn zero.
 - Self-consumption: representative-year hourly generation scaled by system kWp vs a 24-value normalised load shape × monthly usage (or a 12-value Jan–Dec usage profile), aggregated per calendar month; optional generation factor for sensitivity runs. Fallback to monthly energy balance if no hourly profile.
-- Projection over `horizon_years` (default 25): monthly generation = monthly kWh/kWp × kWp × generation factor × (1 − degradation)^(year−1); grid savings = bill(usage) − bill(max(usage − self-consumed, 0)); O&M = annual O&M × (1 + escalation)^(year−1) / 12 (default O&M = ₹750/kWp/yr); one-off inverter replacement in the configured year (default 12, ₹8,000/kWp; `null` disables).
-- Outputs: payback month/readable/discounted years, net profit over horizon, NPV at the discount rate (monthly compounding equivalent), annual IRR from monthly IRR via bisection (or `null` when no sign change, never overflow), total/self-consumed/exported kWh, specific yield, CO₂ offset (0.82 kg/kWh) and tariff/export basis.
+- Projection over `horizon_years` (default 25): monthly generation = monthly kWh/kWp × kWp × generation factor × (1 − degradation)^(year−1); grid savings = bill(usage) − bill(max(usage − self-consumed, 0)); O&M = annual O&M × (1 + escalation)^(year−1) / 12 (default O&M = ₹750/kWp/yr); one-off inverter replacement in the configured year (default 12, ₹8,000/kWp; `null` disables). NPV handles zero/lumpy cashflows without dividing by zero.
+- Outputs: payback month/readable/discounted years, net profit over horizon, NPV at the discount rate (monthly compounding equivalent), annual IRR from monthly IRR via bisection (or `null` when no sign change, never overflow), total/self-consumed/exported kWh, retail-offset/credited/lapsed kWh, specific yield, CO₂ offset (0.82 kg/kWh) and tariff/export/settlement basis with provenance and confidence.
 - Sensitivity (returned on the default report): low/base/high export-rate scenarios using each site's configured band (or override ± band) and a ranked one-at-a-time NPV tornado varying export rate, tariff escalation, discount rate, installed cost, degradation, monthly usage (±20%), generation (±10%) and O&M. Recursive scenario runs omit the sensitivity block.
-- Exact sizing: optional `exact_sizing`/`--exact-sizing` loads or re-simulates a per-kWp profile via `sizing.py` (cached under `data/processed/sites/_resimulated/<city>_<kwp>kwp/`) and reports generation-basis metadata; default scales the reference profile linearly. Missing raw weather raises `ResimulationUnavailable` (API `503`, CLI exit code 2).
-- CLI accepts `--city`, `--kwp`, `--install-cost`, `--monthly-usage`, `--monthly-profile`, `--load-profile`, `--export-rate`, `--state-subsidy`, `--net-metering-pct`, `--tariff-escalation`, `--discount-rate`, `--horizon-years`, `--degradation-rate`, `--annual-om`, `--om-escalation`, `--inverter-replacement-year`, `--inverter-replacement-cost`, `--no-inverter-replacement`, `--exact-sizing`, `--export-csv [path]`, `--export-xlsx [path]` and `--no-plot`; writes `data/processed/roi_analysis.csv` and `plots/roi_analysis.png` (2×3 panel plot with export scenarios and tornado).
-- Reporting (`reporting.py`): CSV monthly cash-flow export, comparison CSV, multi-sheet Excel workbook (Summary, Annual, Monthly, Export scenarios, Sensitivity tornado) with filenames `solar_roi_<city>_<kwp>kwp_<horizon>yr.<ext>`.
+- Historical-year distribution: when per-year hourly profiles exist, the engine replays each historical weather year through the same projection and reports per-year outcomes plus P10/P50/P90 for NPV, payback, IRR, net profit, total kWh and specific yield, while the multi-year climatology remains the base case. Missing per-year profiles simply omit `yield_distribution`.
+- Exact sizing: optional `exact_sizing`/`--exact-sizing` loads or re-simulates a per-kWp profile via `sizing.py` (cached under `data/processed/sites/_resimulated/<city>_<kwp>kwp/`) and reports generation-basis metadata; default scales the reference profile linearly. Missing raw weather raises `ResimulationUnavailable` (API `503`, CLI exit code 2). `auto_exact_sizing`/`--auto-exact-sizing` tries exact sizing and otherwise falls back to linear scaling with a visible warning; combining both flags is rejected.
+- CLI accepts `--city`, `--kwp`, `--install-cost`, `--monthly-usage`, `--monthly-profile`, `--load-profile`, `--export-rate`, `--state-subsidy`, `--net-metering-pct`, `--tariff-escalation`, `--discount-rate`, `--horizon-years`, `--degradation-rate`, `--annual-om`, `--om-escalation`, `--inverter-replacement-year`, `--inverter-replacement-cost`, `--no-inverter-replacement`, `--exact-sizing`, `--auto-exact-sizing`, `--all-cities`, `--all-cities-csv [path]`, `--all-cities-xlsx [path]`, `--export-csv [path]`, `--export-xlsx [path]` and `--no-plot`; writes `data/processed/roi_analysis.csv` and `plots/roi_analysis.png` (2×4 panel plot with export scenarios, tornado, historical-year NPV distribution and settlement/provenance summary). `--all-cities` runs every configured city with shared inputs and writes `data/processed/roi_all_cities.csv`/`.xlsx`.
+- Reporting (`reporting.py`): CSV monthly cash-flow export, comparison CSV/XLSX helpers, multi-sheet Excel workbook (Summary, Annual, Monthly, Export scenarios, Sensitivity tornado, Yield distribution, Yield percentiles) with filenames `solar_roi_<city>_<kwp>kwp_<horizon>yr.<ext>`; comparison filenames `solar_comparison_<city|Nsystems>.<ext>`.
 
 ### 6.6 API (`app.py`)
 
@@ -117,20 +127,22 @@ This product provides a transparent, reproducible, locally runnable calculator a
 | GET | `/api/v1/health` | `200` with `status: ok` if the default city profile exists, else `503` with `degraded`; lists ready/missing profiles |
 | GET | `/api/v1/sites` | `200` with sites, coordinates, profile readiness, tariff basis, export credit bands, state subsidy blocks, subsidy slabs, load profiles and finance defaults, disclaimer |
 | POST | `/api/v1/roi-report` | `200` projection JSON including sensitivity; errors as below |
-| POST | `/api/v1/compare` | `200` comparison rows + best NPV/IRR/payback/net profit for 2–6 complete ROI payloads under `systems` |
+| POST | `/api/v1/compare` | `200` comparison rows + best NPV/IRR/payback/net profit for 2–6 complete ROI payloads under `systems`; rows include settlement mode, distribution percentiles and warnings |
+| POST | `/api/v1/compare-export?format=csv\|xlsx` | `200` comparison attachment for 1–12 complete ROI payloads; `format` defaults to `csv`, `excel` aliases `xlsx`; filename in `X-Export-Filename` |
 | POST | `/api/v1/roi-export?format=csv\|xlsx` | `200` attachment: monthly CSV or multi-sheet XLSX; `format` defaults to `csv`, `excel` aliases `xlsx`; filename in `X-Export-Filename` |
 | GET | `/` | JSON index for API clients; HTML dashboard when `Accept` prefers `text/html` |
 
 - Legacy aliases: `/health` → `/api/v1/health`, `/tariffs` → `/api/v1/sites`, `/roi-report` → `/api/v1/roi-report`.
 - Request handling: non-JSON content type → `415`; malformed JSON → `400`; unknown/missing/invalid fields → `422` with `{error, fields:[{field,message}]}`; missing city profile or unavailable exact re-simulation → `503`; unexpected error → `500` generic message, traceback only in `logs/api.log`.
-- Required: `system_kwp` (>0, ≤100), `install_cost_rs` (>0, ≤1e9), `monthly_usage_kwh` (0–1e6), `city` (configured key, trimmed/case-insensitive). Optional: `net_metering_pct` 0–1, `export_rate_rs_per_kwh` 0–20, `state_subsidy_rs` 0–1e6, `load_profile` (configured preset), `monthly_usage_profile_kwh` (12 non-negative values), `load_shape_hourly` (24 non-negative weights with positive sum), `tariff_escalation` 0–0.25, `discount_rate` 0–0.30, `horizon_years` integer 1–30, `degradation_rate` 0–0.05, `annual_om_rs` 0–1e7, `om_escalation` 0–0.25, `inverter_replacement_year` integer 1–30 or `null`, `inverter_replacement_cost_rs` 0–1e8, `exact_sizing` boolean. Unknown fields rejected.
-- Dashboard: form with city select (live export-rate hint), system size, install cost (auto-filled at ₹45,000/kWp until edited), monthly usage, load profile, optional monthly usage profile, export-rate/state-subsidy overrides, exact-sizing checkbox, advanced assumptions, submit button, error display, KPI cards, inline SVG charts (cumulative cash flow with payback marker, monthly generation, export-rate sensitivity, NPV tornado), export-scenario and annual cash-flow tables, CSV/Excel download buttons and a 2–6 system comparison builder/table. Inline SVG favicon, no external JS/CSS dependencies.
+- Required: `system_kwp` (>0, ≤100), `install_cost_rs` (>0, ≤1e9), `monthly_usage_kwh` (0–1e6), `city` (configured key, trimmed/case-insensitive). Optional: `net_metering_pct` 0–1, `export_rate_rs_per_kwh` 0–20, `state_subsidy_rs` 0–1e6, `load_profile` (configured preset), `monthly_usage_profile_kwh` (12 non-negative values), `load_shape_hourly` (24 non-negative weights with positive sum), `tariff_escalation` 0–0.25, `discount_rate` 0–0.30, `horizon_years` integer 1–30, `degradation_rate` 0–0.05, `annual_om_rs` 0–1e7, `om_escalation` 0–0.25, `inverter_replacement_year` integer 1–30 or `null`, `inverter_replacement_cost_rs` 0–1e8, `exact_sizing` boolean, `auto_exact_sizing` boolean (mutually exclusive with `exact_sizing`). Unknown fields rejected.
+- Responses include `warnings` (non-fatal assumption/fallback notices), `yield_distribution` when per-year profiles exist, and settlement/provenance details in `result.tariff_basis` and `input.settlement_mode`. `/api/v1/sites` exposes settlement, tariff components/ToU and provenance/confidence per site.
+- Dashboard: form with city select (live export-rate/settlement/confidence hint), system size, install cost (auto-filled at ₹45,000/kWp until edited), monthly usage, load profile, optional monthly usage profile, export-rate/state-subsidy overrides, exact-sizing and auto-exact-sizing checkboxes, advanced assumptions, submit button, error display, warnings box, KPI cards, inline SVG charts (cumulative cash flow with payback marker, monthly generation, export-rate sensitivity, NPV tornado, historical-year yield distribution), export-scenario, historical distribution and annual cash-flow tables, single report and comparison CSV/Excel download buttons (comparison export API accepts 1–12 systems) and a 2–6 system comparison builder/table. Inline SVG favicon, no external JS/CSS dependencies.
 
 ### 6.7 Documentation and operations
 
 - `README.md` documents current pipeline, numbers, API, CLI flags, Python 3.11+ requirement and limitations.
-- `docs/openapi.yaml` is the OpenAPI 3.0 contract (v2.0.0) for canonical routes, aliases and schemas.
-- `docs/solar_roi.postman_collection.json` provides ready requests (v2.0.0) including compare, export and validation error examples.
+- `docs/openapi.yaml` is the OpenAPI 3.0 contract (v2.1.0) for canonical routes, aliases and schemas.
+- `docs/solar_roi.postman_collection.json` provides ready requests (v2.1.0) including compare, comparison export and validation error examples.
 - `SECURITY.md` states supported versions, private vulnerability reporting and deployment hardening.
 - `.github/workflows/test.yml` runs tests on Python 3.11 and validates the OpenAPI file.
 
@@ -144,7 +156,10 @@ This product provides a transparent, reproducible, locally runnable calculator a
 | Unknown field | `422` "Unknown field" |
 | `tariff_escalation` 2.0 or 5 (percent confusion) | `422` (must be a fraction ≤0.25) |
 | Negative `monthly_usage_kwh`, `export_rate_rs_per_kwh`, `state_subsidy_rs` | `422` |
-| Zero `monthly_usage_kwh` | Valid: no self-consumption savings, export credit only |
+| Zero `monthly_usage_kwh` | Valid: no self-consumption savings; settlement still determines whether exports are credited, lapsed or carried |
+| Annual net metering settlement month | Export credits appear only in the settlement month for leftover banked surplus |
+| Surplus treatment `lapse` / `carry_forward` | Lapsed units earn zero; carry-forward leaves a bank balance with no cash credit |
+| Invalid settlement mode/treatment | `ValueError` at engine/config boundary (API `422`/`500` per validation path) |
 | `net_metering_pct = 0` | Valid: no export credit; generation unchanged |
 | `load_profile` unknown / wrong type | `422` |
 | `monthly_usage_profile_kwh` not 12 values or negative | `422`; valid 12 values override flat monthly usage |
@@ -155,8 +170,13 @@ This product provides a transparent, reproducible, locally runnable calculator a
 | Extreme but valid assumptions with no payback | `payback_*` and `irr_annual_pct` are `null`, never a crash/overflow |
 | Default system sizes | Generation scales linearly with kWp |
 | `exact_sizing = true` without raw weather | `503` with actionable guidance on report/compare/export; explicit `false` uses reference profile |
+| `auto_exact_sizing = true` without raw weather | Success using reference profile plus `warnings` entry `exact_sizing_fallback`; CLI exit code 0 |
+| Both `exact_sizing` and `auto_exact_sizing` true | `422` (API/CLI argument error) |
 | `compare` with fewer than 2 or more than 6 systems | `422` on `systems`; nested validation errors prefixed `systems[i].<field>` |
-| `roi-export` bad format | `422` on `format` |
+| `compare-export` with fewer than 1 or more than 12 systems | `422` on `systems`; nested validation errors prefixed `systems[i].<field>` |
+| `roi-export` / `compare-export` bad format | `422` on `format` |
+| Missing per-year hourly profile | Base projection succeeds; `yield_distribution` is omitted rather than fabricated |
+| Historical distribution percentiles | Base case remains multi-year climatology; P10/P50/P90 computed across available historical weather years |
 | Missing profile for a valid city | `503` with instruction to run stage 1 → 2 → 4 |
 | Non-JSON content type | `415` |
 | Invalid JSON body | `400` |
@@ -184,16 +204,20 @@ This product provides a transparent, reproducible, locally runnable calculator a
 
 - NASA POWER hourly data is reanalysis/satellite-derived; local microclimate and pollution may differ.
 - Uniform 5° horizon shading understates complex urban skylines.
-- Tariffs and export rates change frequently; several config notes flag indicative/secondary-source rates and add-ons that require re-verification. Export rates are surplus-settlement/buy-back values and do not model within-month retail netting, banking or year-end lapse; export-heavy cases may be conservative where netting applies.
+- Tariffs and export rates change frequently; several config notes flag indicative/secondary-source rates and add-ons that require re-verification. Settlement is modelled through the configured hourly/monthly/annual net-metering or net-billing mode plus surplus treatment, but individual DISCOM caps and detailed banking/time-slot rules may differ; check the settlement source and confidence in responses/config.
 - The load shape is a generic 24-hour profile (or user-supplied shape), not metered smart-meter data.
-- By default inverter selection is based on the reference 6.0 kWp design and other sizes scale monthly energy linearly; exact per-system sizing is opt-in and requires raw weather.
+- By default inverter selection is based on the reference 6.0 kWp design and other sizes scale monthly energy linearly; exact per-system sizing is opt-in and requires raw weather; `auto_exact_sizing` degrades gracefully with a warning.
 - State subsidies default to zero unless a verified top-up is configured; central PM Surya Ghar slabs are encoded.
+- Provenance is only as good as the checked sources: several tariff/export/settlement blocks carry `low`/`medium` confidence and secondary-source URLs; they are not independently official-verified and should be re-checked against current DISCOM orders. Only Pune has a sourced ToU block.
+- Settlement rules are simplified structural models (e.g. annual bank draws monthly residual imports, settlement month credit/lapse/carry) and do not capture every DISCOM nuance, cap or time-slot banking rule.
+- Historical-weather-year distribution reuses the 2016–2025 weather years and does not model future climate or policy changes; these are scenario outcomes, not forecasts.
 
 ## 11. Out of Scope / Future Work
 
-- Time-of-use (ToU) tariffs — intentionally deferred until verified state ToU schedules are added; no rates are fabricated.
+- Additional ToU schedules beyond the sourced Pune/MSEDCL block; no rates are fabricated for other cities.
 - Financing/EMI and tax modelling.
 - Measured horizon profiles and partial-shading simulation.
-- Verified state top-up schedules and DISCOM-specific netting/banking/settlement rules.
-- Multi-year weather scenarios (e.g. synthetic future years) and probabilistic Monte Carlo returns.
+- Verified state top-up schedules and independent official verification of all low/medium confidence tariff/export/settlement sources.
+- DISCOM-specific settlement nuances beyond the four encoded modes (caps, time-slot banking, carry-forward expiry details).
+- Synthetic future-weather scenarios and probabilistic Monte Carlo returns.
 - Persistent API usage limits, authentication and container deployment.

@@ -22,11 +22,12 @@
 ## Headline result — New Delhi, 6 kWp
 
 Assumptions: Rs 2,70,000 installed cost, 450 kWh/month usage, residential load profile,
-Delhi's Rs 5.50/kWh base export rate, 25-year horizon, 5% tariff escalation and 7% discount rate.
+Delhi's Rs 5.50/kWh base export rate, annual net metering with March settlement, 25-year horizon,
+5% tariff escalation and 7% discount rate.
 
 | Payback | Annual IRR | 25-year NPV | 25-year net profit |
 |:---:|:---:|:---:|:---:|
-| **3 years 10 months** | **32.11%** | **Rs 5,54,394** | **Rs 15,76,783** |
+| **4 years 3 months** | **27.47%** | **Rs 4,60,201** | **Rs 13,50,418** |
 
 ## Table of Contents
 
@@ -60,7 +61,7 @@ Generic calculators get this wrong because they ignore location, tariff slabs, e
 |---|---|
 | **Location** | Delhi, Mumbai and Chennai get different irradiance, temperatures and monsoon seasons. A national-average yield is not your roof's yield. |
 | **Slab tariffs** | Indian domestic tariffs are progressive, vary by DISCOM and change every financial year. Telangana and Tamil Nadu even switch slabs based on total monthly usage. |
-| **Export rules** | Surplus export is settled at state-specific Rs/kWh rates (APPC, generic rooftop tariffs or buy-back rates), often far below the retail slab. Each of the 12 cities carries its own base/low/high export band and source. |
+| **Export rules** | Surplus export is settled at state-specific Rs/kWh rates (APPC, generic rooftop tariffs or buy-back rates) under different net-metering/net-billing settlement modes, surplus treatments and (where sourced) ToU windows. Each of the 12 cities carries its own base/low/high export band, settlement block, source URL, verification date and confidence flag. |
 | **Losses** | Soiling, mismatch, wiring, connections, light-induced degradation, nameplate tolerance, availability and daytime shading all reduce delivered AC energy. |
 | **Degradation & replacement** | Panels lose about 0.5% output per year, and the inverter usually needs replacing around year 12. |
 | **Subsidy formula** | PM Surya Ghar Muft Bijli Yojana pays a capped central subsidy depending on system size; state top-ups are configurable per site and default to zero until verified. |
@@ -79,13 +80,15 @@ NASA POWER hourly weather (2016-2025, UTC)
    SAPM cell temperature, physical AOI, 11% PVWatts losses, horizon shading
                   |
    Per-site 10-year generation profile (monthly climatology, P50/P90,
-   representative-year hourly shape per kWp)
+   representative-year hourly shape per kWp + per-year hourly profiles)
                   |
-   25-year monthly financial model: slab tariffs, PM Surya Ghar + state
-   subsidy, hourly self-consumption against a load profile, per-site
-   Rs/kWh export credit, degradation, O&M, inverter replacement
+   25-year monthly financial model: slab tariffs + FAC/duty/free units +
+   sourced ToU, PM Surya Ghar + state subsidy, hourly self-consumption,
+   settlement mode/surplus treatment, per-site Rs/kWh export credit,
+   degradation, O&M, inverter replacement
                   |
    payback, NPV, IRR, CO2 offset + export-rate scenarios + NPV tornado
+   + historical-weather-year P10/P50/P90 distribution
 ```
 
 1. **Weather** — Hourly GHI, DNI, DHI, 2 m temperature and 10 m wind speed come from the
@@ -101,20 +104,26 @@ NASA POWER hourly weather (2016-2025, UTC)
 
 3. **Generation profile** — Only complete local calendar years count (10 years: 2016–2025).
    The pipeline builds a per-site monthly generation profile per kWp, P50 and P90 annual yields,
-   and a representative-year hourly profile normalised to 1 kWp.
+   a representative-year hourly profile normalised to 1 kWp and per-year hourly profiles used for
+   the historical-weather-year outcome distribution.
 
 4. **Finance** — The monthly model runs over a 25-year horizon (default):
    - **Generation:** monthly profile scaled by system size (or re-simulated in pvlib with
-     `exact_sizing` and an auto-selected inverter) and degraded 0.5%/year.
-   - **Tariffs & subsidy:** site-specific slab schedule escalated 5%/year, PM Surya Ghar subsidy
-     plus configured/overridden state top-up.
-   - **Self-consumption & export:** hourly generation matched against a named or custom 24-hour
-     load shape and an optional Jan–Dec monthly usage profile; exports credited at
-     `exported kWh × effective site Rs/kWh export rate`.
+     `exact_sizing` and an auto-selected inverter; `auto_exact_sizing` falls back with a warning)
+     and degraded 0.5%/year.
+   - **Tariffs & subsidy:** site-specific slab schedule with per-unit add-on, surcharge, FAC,
+     electricity duty, free units and sourced load-shape-weighted ToU deltas, escalated 5%/year;
+     PM Surya Ghar subsidy plus configured/overridden state top-up.
+   - **Self-consumption & settlement:** hourly generation matched against a named or custom
+     24-hour load shape and an optional Jan–Dec monthly usage profile; exports handled by the
+     site's settlement mode (hourly/monthly/annual net metering or monthly net billing) and surplus
+     treatment (export rate, lapse, carry-forward). Credited surplus uses
+     `credited kWh × effective site Rs/kWh export rate × tariff multiplier × net_metering_pct`.
    - **Costs:** O&M at ₹750/kWp/year escalating 5%/year, and a one-off inverter replacement in
      year 12 at ₹8,000/kWp.
    - **Outputs:** payback, discounted payback, NPV, IRR, total generation, CO2 offset, low/base/high
-     export-rate scenarios and a ranked one-at-a-time NPV tornado.
+     export-rate scenarios, a ranked one-at-a-time NPV tornado, historical-year P10/P50/P90
+     outcomes and warnings/provenance metadata.
 
 ---
 
@@ -136,25 +145,28 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 | Year 10 generation | 7,610 kWh |
 | Year 25 generation | 7,058 kWh |
 | 25-year generation | 1,87,523 kWh |
+| Settlement mode | annual net metering (March settlement, surplus at export rate) |
 | Site export credit rate | Rs 5.50/kWh base (low Rs 4.50, high Rs 5.92) |
 | PM Surya Ghar subsidy | Rs 1,05,000 |
 | State subsidy | Rs 0 (configurable/overridable) |
 | Net investment after subsidy | Rs 1,65,000 |
-| **Payback period** | **3 years 10 months** |
-| Discounted payback | 4.42 years |
-| **25-year net profit** | **Rs 15,76,783** |
-| **NPV at 7%** | **Rs 5,54,394** |
-| **Annual IRR** | **32.11%** |
+| **Payback period** | **4 years 3 months** |
+| Discounted payback | 5.25 years |
+| **25-year net profit** | **Rs 13,50,418** |
+| **NPV at 7%** | **Rs 4,60,201** |
+| **Annual IRR** | **27.47%** |
 | Self-consumed / exported | 46,582 / 1,40,940 kWh |
+| Retail-offset / credited / lapsed exports | 88,418 / 51,321 / 0 kWh |
+| Historical-year NPV P10 / P50 / P90 | Rs 4,29,924 / Rs 4,64,982 / Rs 4,83,844 |
 | CO2 offset (25 years) | 153.8 tonnes |
 
 **Export-rate sensitivity for Delhi**
 
 | Case | Export rate (Rs/kWh) | Payback | NPV at 7% | Annual IRR |
 |---|---:|---|---:|---:|
-| Low | 4.50 | 4 years 5 months | Rs 4,44,358 | 27.34% |
-| Base | 5.50 | 3 years 10 months | Rs 5,54,394 | 32.11% |
-| High | 5.92 | 3 years 7 months | Rs 6,00,609 | 34.14% |
+| Low | 4.50 | 4 years 8 months | Rs 4,19,226 | 25.73% |
+| Base | 5.50 | 4 years 3 months | Rs 4,60,201 | 27.47% |
+| High | 5.92 | 4 years 3 months | Rs 4,77,411 | 28.20% |
 
 <p align="center">
   <img src="plots/delhi_forecast.png" alt="Delhi 10-year generation profile" width="49%">
@@ -165,28 +177,30 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 
 | City | Specific yield (kWh/kWp/yr) | P50 (kWh/kWp/yr) | Base export rate (Rs/kWh) | Payback | IRR | NPV at 7% |
 |---|---:|---:|---:|---|---:|---:|
-| Delhi | 1,327 | 1,334 | 5.50 | 3 years 10 months | 32.11% | Rs 5,54,394 |
-| Mumbai | 1,380 | 1,383 | 2.82 | 4 years 10 months | 25.27% | Rs 3,96,290 |
-| Bengaluru | 1,387 | 1,400 | 2.58 | 6 years 3 months | 18.70% | Rs 2,42,245 |
-| Hyderabad | 1,347 | 1,341 | 2.57 | 5 years 2 months | 23.40% | Rs 3,53,374 |
-| Chennai | 1,337 | 1,327 | 2.25 | 5 years 3 months | 22.82% | Rs 3,37,881 |
-| Kolkata | 1,211 | 1,227 | 2.75 | 5 years 5 months | 22.12% | Rs 3,23,013 |
-| Pune | 1,333 | 1,348 | 2.82 | 3 years 6 months | 35.61% | Rs 6,37,667 |
-| Ahmedabad | 1,503 | 1,491 | 2.25 | 5 years 2 months | 23.19% | Rs 3,47,131 |
-| Jaipur | 1,501 | 1,501 | 3.26 | 4 years 5 months | 27.35% | Rs 4,44,104 |
-| Lucknow | 1,292 | 1,290 | 2.00 | 7 years 3 months | 15.59% | Rs 1,72,589 |
-| Chandigarh | 1,554 | 1,565 | 3.61 | 4 years 9 months | 25.33% | Rs 3,98,731 |
-| Bhopal | 1,422 | 1,417 | 2.14 | 6 years 2 months | 19.08% | Rs 2,51,557 |
+| Delhi | 1,327 | 1,334 | 5.50 | 4 years 3 months | 27.47% | Rs 4,60,201 |
+| Mumbai | 1,380 | 1,383 | 2.82 | 3 years 1 month | 41.77% | Rs 8,09,672 |
+| Bengaluru | 1,387 | 1,400 | 2.58 | 4 years 5 months | 27.51% | Rs 4,57,631 |
+| Hyderabad | 1,347 | 1,341 | 2.57 | 3 years 10 months | 32.54% | Rs 5,80,872 |
+| Chennai | 1,337 | 1,327 | 2.25 | 4 years 3 months | 28.78% | Rs 4,97,800 |
+| Kolkata | 1,211 | 1,227 | 2.75 | 4 years 1 month | 30.15% | Rs 5,38,317 |
+| Pune | 1,333 | 1,348 | 2.82 | 2 years 2 months | 64.59% | Rs 13,09,200 |
+| Ahmedabad | 1,503 | 1,491 | 2.25 | 2 years 11 months | 43.85% | Rs 8,46,641 |
+| Jaipur | 1,501 | 1,501 | 3.26 | 3 years 3 months | 37.39% | Rs 7,09,132 |
+| Lucknow | 1,292 | 1,290 | 2.00 | 4 years 9 months | 25.88% | Rs 4,28,011 |
+| Chandigarh | 1,554 | 1,565 | 3.61 | 4 years 11 months | 25.11% | Rs 4,08,320 |
+| Bhopal | 1,422 | 1,417 | 2.14 | 4 years 11 months | 25.00% | Rs 4,10,829 |
 
 > [!NOTE]
 > Yields differ because weather, latitude and tilt differ. Payback and IRR differences are driven
-> mostly by state tariff schedules and each city's configured export credit rate: high-tariff
-> states (e.g. Pune) still show short paybacks, while low export-rate states (e.g. Lucknow,
-> Chennai, Kolkata) are much more sensitive to the low end of their export band.
+> mostly by state tariff schedules, tariff components (duty/FAC/free units), sourced ToU rebates
+> (Pune) and each city's configured settlement mode, surplus treatment and export credit rate:
+> annual net metering lets high-tariff states (e.g. Mumbai, Pune, Ahmedabad) offset more imports
+> at retail rates, while Kolkata's surplus lapses at settlement and is credited Rs 0/kWh.
 >
-> Several export rates are explicitly marked indicative/secondary-source in `config/config.json`
-> — especially Chennai, Kolkata, Hyderabad, Bhopal, Gujarat and Uttar Pradesh. Re-verify the
-> current DISCOM order before relying on these numbers.
+> Several tariff, export and settlement blocks are explicitly marked `low`/`medium` confidence
+> and/or secondary-source in `config/config.json` — especially Chennai, Kolkata, Hyderabad,
+> Bhopal, Gujarat and Uttar Pradesh. Re-verify the current DISCOM order and settlement rules
+> before relying on these numbers.
 
 ---
 
@@ -236,13 +250,18 @@ python stage1_fetch_weather.py --city all
 python stage2_simulate_pv.py --city all
 # -> data/processed/<city>_hourly.csv + <city>_sim_meta.json
 
-# 3. Build per-site 10-year generation profiles (monthly climatology, P50/P90, representative year)
+# 3. Build per-site 10-year generation profiles (monthly climatology, P50/P90, representative + per-year hourly profiles)
 python stage4_forecast_10yr.py --city all
-# -> data/processed/sites/<city>.json, <city>_hourly_1kwp.csv.gz, plots/<city>_forecast.png
+# -> data/processed/sites/<city>.json, <city>_hourly_1kwp.csv.gz,
+#    <city>_hourly_1kwp_by_year.csv.gz, plots/<city>_forecast.png
 
 # 4. Run the financial model + ROI report for one system
 python stage56_financial_roi.py --city delhi --kwp 6 --install-cost 270000 --monthly-usage 450
 # -> data/processed/roi_analysis.csv, plots/roi_analysis.png
+
+# 5. Or batch all 12 cities with shared inputs (writes comparison CSV/XLSX)
+python stage56_financial_roi.py --all-cities --kwp 6 --install-cost 270000 --monthly-usage 450 --no-plot
+# -> data/processed/roi_all_cities.csv, data/processed/roi_all_cities.xlsx
 ```
 
 `--city` accepts any key from `config/config.json` (`delhi`, `mumbai`, `bangalore`, `hyderabad`,
@@ -258,7 +277,8 @@ Stage 1 takes a few minutes for all 12 cities; later runs reuse complete cached 
 | Export & subsidy | `--export-rate`, `--state-subsidy`, `--net-metering-pct` |
 | Finance assumptions | `--tariff-escalation`, `--discount-rate`, `--horizon-years`, `--degradation-rate`, `--annual-om`, `--om-escalation` |
 | Inverter | `--inverter-replacement-year`, `--inverter-replacement-cost`, `--no-inverter-replacement` |
-| Sizing & output | `--exact-sizing`, `--export-csv [path]`, `--export-xlsx [path]`, `--no-plot` |
+| Sizing & output | `--exact-sizing`, `--auto-exact-sizing`, `--export-csv [path]`, `--export-xlsx [path]`, `--no-plot` |
+| Batch | `--all-cities`, `--all-cities-csv [path]`, `--all-cities-xlsx [path]` |
 
 Run `python stage56_financial_roi.py --help` for exact defaults and descriptions.
 
@@ -267,7 +287,9 @@ Run `python stage56_financial_roi.py --help` for exact defaults and descriptions
 > linearly scaling the reference profile: modules are rebuilt with whole-module rounding, the
 > inverter is auto-selected, and the resulting profile is cached under
 > `data/processed/sites/_resimulated/<city>_<kwp>kwp/`. It needs Stage 1 raw weather and returns
-> `503` with guidance when unavailable; the default path works from the reference profile alone.
+> `503` with guidance (CLI exit code 2) when unavailable; the default path works from the
+> reference profile alone. Use `--auto-exact-sizing` / `"auto_exact_sizing": true` to try exact
+> re-simulation and fall back to linear scaling with a visible warning instead of failing.
 
 If a city has no profile yet, `POST /api/v1/roi-report` returns `503` with a message telling you
 to run stages 1 → 2 → 4 for that city.
@@ -281,13 +303,15 @@ python app.py
 
 Open `http://127.0.0.1:5001` in a browser for the interactive dashboard:
 
-- City selector with a live export-rate hint
+- City selector with a live export-rate/settlement/confidence hint
 - System size, install cost, monthly usage and load profile
 - Optional monthly usage profile and export-rate/state-subsidy overrides
-- Exact-sizing toggle and advanced finance assumptions
-- KPI cards, SVG charts (cash flow, monthly generation, export sensitivity, NPV tornado)
-- Annual and export-scenario tables
-- CSV/Excel download buttons and a 2–6 system comparison table
+- Exact-sizing and auto-exact-sizing toggles and advanced finance assumptions
+- Warnings box, KPI cards, SVG charts (cash flow, monthly generation, export sensitivity,
+  NPV tornado, historical-year yield distribution)
+- Annual, export-scenario and historical-distribution tables
+- Single-report CSV/Excel download buttons and a 2–6 system comparison table with comparison
+  CSV/Excel downloads (the comparison export API accepts 1–12 systems)
 
 Requests with `Accept: application/json` (curl, requests, Postman) to `/` get a JSON index instead.
 
@@ -304,10 +328,11 @@ for ready-made requests.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/health` | Service status and which city profiles are ready |
-| `GET` | `/api/v1/sites` | 12 configured sites, coordinates, DISCOM tariff basis, export credit bands, state subsidy blocks, subsidy slabs, load profiles and finance defaults |
-| `POST` | `/api/v1/roi-report` | Validated monthly ROI projection (JSON) with export scenarios and NPV tornado |
-| `POST` | `/api/v1/compare` | Compare 2–6 systems side by side; returns rows plus best NPV/IRR/payback/net profit |
-| `POST` | `/api/v1/roi-export?format=csv\|xlsx` | Download the monthly cash flow as CSV or a multi-sheet Excel report |
+| `GET` | `/api/v1/sites` | 12 configured sites, coordinates, DISCOM tariff basis, tariff components/ToU, settlement rules, provenance/confidence, export credit bands, state subsidy blocks, subsidy slabs, load profiles and finance defaults |
+| `POST` | `/api/v1/roi-report` | Validated monthly ROI projection (JSON) with warnings, historical-year distribution, export scenarios and NPV tornado |
+| `POST` | `/api/v1/compare` | Compare 2–6 systems side by side; returns rows (with settlement mode, distribution percentiles and warnings) plus best NPV/IRR/payback/net profit |
+| `POST` | `/api/v1/compare-export?format=csv\|xlsx` | Download a 1–12 system comparison as CSV or Excel |
+| `POST` | `/api/v1/roi-export?format=csv\|xlsx` | Download the monthly cash flow as CSV or a multi-sheet Excel report (including yield distribution sheets) |
 | `GET` | `/` | HTML dashboard (browser) or JSON index (API clients) |
 
 **Legacy aliases:** `GET /health`, `GET /tariffs`, `POST /roi-report`.
@@ -338,6 +363,7 @@ curl -X POST http://127.0.0.1:5001/api/v1/roi-report \
     "load_profile": "residential",
     "net_metering_pct": 1.0,
     "export_rate_rs_per_kwh": 5.5,
+    "settlement_mode": "annual_net_metering",
     "state_subsidy_rs": 0.0,
     "tariff_escalation": 0.05,
     "discount_rate": 0.07,
@@ -354,21 +380,36 @@ curl -X POST http://127.0.0.1:5001/api/v1/roi-report \
     "total_subsidy_rs": 105000.0,
     "net_investment_rs": 165000.0
   },
+  "warnings": [],
   "result": {
-    "payback_month": 46,
-    "payback_readable": "3 years 10 months",
-    "payback_discounted_years": 4.42,
-    "net_profit_horizon_rs": 1576783.0,
-    "npv_rs": 554394.0,
-    "irr_annual_pct": 32.11,
+    "payback_month": 51,
+    "payback_readable": "4 years 3 months",
+    "payback_discounted_years": 5.25,
+    "net_profit_horizon_rs": 1350418.0,
+    "npv_rs": 460201.0,
+    "irr_annual_pct": 27.47,
     "total_kwh": 187522.8,
     "self_consumed_kwh": 46582.3,
     "exported_kwh": 140940.4,
+    "retail_offset_kwh": 88417.7,
+    "credited_export_kwh": 51321.3,
+    "lapsed_kwh": 0.0,
     "co2_saved_tonnes": 153.77,
-    "specific_yield_kwh_per_kwp": 1326.8
+    "specific_yield_kwh_per_kwp": 1326.8,
+    "tariff_basis": {
+      "settlement": { "mode": "annual_net_metering", "settlement_month": 3, "surplus_treatment": "export_rate", "confidence": "medium", "...": "..." }
+    }
+  },
+  "yield_distribution": {
+    "method": "historical_weather_years",
+    "years": [2016, "...", 2025],
+    "percentiles": {
+      "npv_rs": { "p10": 429923.8, "p50": 464981.5, "p90": 483844.4 }
+    },
+    "outcomes": ["..."]
   },
   "sensitivity": {
-    "base_npv_rs": 554394.0,
+    "base_npv_rs": 460201.0,
     "export_compensation": { "rate_rs_per_kwh": 5.5, "scenarios": ["..."] },
     "tornado": ["..."]
   },
@@ -379,6 +420,9 @@ curl -X POST http://127.0.0.1:5001/api/v1/roi-report \
       "month": 1,
       "kwh_generated": 522.3,
       "export_rate_rs_per_kwh": 5.5,
+      "retail_offset_kwh": 0.0,
+      "credited_export_kwh": 0.0,
+      "bank_close_kwh": 404.6,
       "...": "..."
     }
   ]
@@ -418,10 +462,14 @@ All financial fractions are **fractions, not percentages** (e.g. `0.05` = 5%). U
 | `om_escalation` | `0–0.25` |
 | `inverter_replacement_year` | Integer `1–30`, or `null` to disable |
 | `inverter_replacement_cost_rs` | `0–1e8` |
-| `exact_sizing` | Boolean |
+| `exact_sizing` | Boolean; requires raw weather, else `503` |
+| `auto_exact_sizing` | Boolean; tries exact sizing and falls back with a warning; mutually exclusive with `exact_sizing` |
 
 `POST /api/v1/compare` accepts `{"systems": [ ... ]}` with **2–6** complete ROI payloads (each
 with its own required and optional fields); anything else returns `422`.
+
+`POST /api/v1/compare-export?format=csv|xlsx` accepts `{"systems": [ ... ]}` with **1–12** complete
+ROI payloads and returns an attachment with the filename in `X-Export-Filename`.
 
 `POST /api/v1/roi-export?format=csv|xlsx` takes a normal ROI payload (default `csv`; `excel` is an
 alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filename`.
@@ -449,20 +497,22 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 | Discount rate | 7%/year | Assumption for NPV and discounted payback |
 | O&M | ₹750/kWp/year, escalating 5%/year | Conservative estimate |
 | Inverter replacement | Year 12 at ₹8,000/kWp (₹48,000 for 6 kWp) | Assumption (disable with `null` year) |
-| Export credit | Exported kWh × effective site Rs/kWh rate; `net_metering_pct` scales eligibility (default 1.0) | Per-site base/low/high with source and note in `config/config.json` |
+| Export credit | Credited surplus kWh × effective site Rs/kWh rate × tariff multiplier; `net_metering_pct` scales eligibility (default 1.0) | Per-site base/low/high with source, URL, verification date and confidence in `config/config.json` |
+| Settlement | Per-site `settlement` block: hourly/monthly/annual net metering or monthly net billing; surplus treatment `export_rate`, `lapse` or `carry_forward` | Sourced in config with confidence; annual net metering settles leftover surplus in `settlement_month` (default March) |
+| Tariff components | Slabs/usage tiers + per-unit add-on + FAC + free units, then surcharge and electricity duty; optional sourced ToU delta weighted by load shape | Per-site config with provenance/confidence; ToU encoded only for Pune (9am–5pm, -Rs 0.85/kWh) |
 | Self-consumption | Hourly representative-year generation vs 24-hour load profile × monthly usage; optional Jan–Dec usage profile | Named load profiles (`residential` default, `evening_heavy`, `daytime_heavy`, `flat`) or custom 24 weights |
-| Generation basis | Linear scaling from the site's reference kWp profile (default); opt-in `exact_sizing` re-runs pvlib with auto-selected inverter | Tested on 6.0 kWp reference design; exact path cached |
+| Generation basis | Linear scaling from the site's reference kWp profile (default); opt-in `exact_sizing` or `auto_exact_sizing` re-runs pvlib with auto-selected inverter | Tested on 6.0 kWp reference design; exact path cached; auto mode warns on fallback |
+| Historical-year distribution | Replays per-year hourly profiles for 2016–2025; reports per-year outcomes and P10/P50/P90 while multi-year climatology stays the base case | Present when per-year profiles exist; omitted otherwise |
 | CO2 factor | 0.82 kg/kWh | CEA India grid factor (indicative) |
-| Tariff basis | Per-site slab schedule with `source`, `effective_from` and `note` in `config/config.json` | See `GET /api/v1/sites` |
+| Tariff basis | Per-site slab schedule with `source`, `source_url`, `effective_from`, `verified_on`, `confidence` and `note` in `config/config.json` | See `GET /api/v1/sites` |
 
 > [!IMPORTANT]
-> Tariffs cover energy charges and specified surcharges/add-ons; local FPPAS/FAC adjustments,
-> electricity duty, meter rent and state free-unit schemes are excluded unless stated in each
-> site's tariff note. Export credit uses indicative surplus-settlement/buy-back rates and does not
-> model within-month retail netting, banking or year-end lapse rules; where netting applies,
-> export-heavy cases are conservative. Several notes flag items to re-verify against the latest
-> DISCOM order. Time-of-use (ToU) tariffs are not modelled yet: no verified ToU schedule has been
-> encoded, so no ToU rates are invented.
+> Tariffs, export rates and settlement rules change often and several blocks carry `low`/`medium`
+> confidence with secondary-source URLs; they are not independently official-verified. Verify
+> against the latest DISCOM order before relying on a result. Fixed charges and late-payment
+> surcharges are excluded from savings. Only Pune has a sourced ToU schedule encoded; no ToU rates
+> are fabricated for other cities. Settlement modes are structural models and may not capture
+> every DISCOM cap, banking or time-slot nuance.
 
 ---
 
@@ -472,13 +522,15 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 python -m pytest tests -q
 ```
 
-- **197 tests** (190 pass + 7 real-artifact skips on a fresh clone) run without network access or
+- **211 tests** (204 pass + 7 real-artifact skips on a fresh clone) run without network access or
   pre-generated data. They use synthetic per-city profiles and cover the financial engine,
-  tariff/subsidy math, export-rate/load-profile/state-subsidy behaviour, sensitivity contracts,
-  exact-sizing failure handling, validation, API compare/export edge cases, dashboard markup
-  (install-cost input bounds, inline SVG favicon, P2 controls), `project_system` invariants and
-  docs alignment (OpenAPI paths/request fields, Postman routes, CLI flags, README links and
-  Python version claim).
+  tariff components/ToU/subsidy math, settlement modes and surplus treatments, provenance/confidence
+  config, historical-year P10/P50/P90 distribution, export-rate/load-profile/state-subsidy
+  behaviour, sensitivity contracts, exact-sizing failure handling and auto-exact fallback warnings,
+  validation, API compare/export and compare-export CSV/XLSX edge cases, all-cities batch CLI,
+  dashboard markup (install-cost input bounds, inline SVG favicon, P2/Phase 1 controls), 
+  `project_system` invariants and docs alignment (OpenAPI paths/request fields, Postman routes,
+  CLI flags, README links and Python version claim).
 - Real-data integration checks (`TestRealArtifacts`) run automatically when `data/raw/delhi_*`
   and `data/processed/*` exist. They verify coordinates, checksums, UTC/local timestamps, Delhi
   GHI fidelity, shading ≤ unshaded power, 12 complete profiles with 8,760/8,784-row representative
@@ -496,15 +548,15 @@ python -m pytest tests -q
 ```text
 Solar-Power-Forecasting-Prediction/
 ├── app.py                          Flask API + single-page dashboard
-├── solar_common.py                 Shared config/profile loader, tariffs, subsidy, IRR, engine, sensitivity
-├── reporting.py                    CSV / multi-sheet Excel export helpers
-├── sizing.py                       Optional pvlib per-system re-simulation + cache
+├── solar_common.py                 Shared config/profile loader, tariffs, settlement, subsidy, IRR, engine, distribution
+├── reporting.py                    CSV / multi-sheet Excel / comparison export helpers
+├── sizing.py                       Optional pvlib per-system re-simulation, cache and auto fallback
 ├── stage1_fetch_weather.py         NASA POWER hourly fetch per site + metadata/checksum
 ├── stage2_simulate_pv.py           pvlib simulation, inverter selection, losses, horizon shading
-├── stage4_forecast_10yr.py         10-year site profiles, P50/P90, representative year, plots
-├── stage56_financial_roi.py        CLI + saved report/plot/export around project_system
+├── stage4_forecast_10yr.py         10-year profiles, P50/P90, representative + per-year hourly profiles, plots
+├── stage56_financial_roi.py        CLI (single + all-cities batch) + report/plot/export around project_system
 ├── config/
-│   └── config.json                 12 sites, tariffs, export bands, subsidies, load profiles, finance
+│   └── config.json                 12 sites, tariffs/components/ToU, settlement, provenance, export bands, subsidies, finance
 ├── tests/
 │   ├── conftest.py                 Synthetic site profiles + shared fixtures
 │   ├── test_pipeline.py            Unit, API, dashboard and real-artifact tests
@@ -530,25 +582,26 @@ Solar-Power-Forecasting-Prediction/
 - **Simulated, not measured.** Generation comes from NASA POWER reanalysis weather and pvlib
   physics, not from a meter on your roof. Real systems can differ by 5–15%+ due to microclimate,
   soiling, wiring condition, partial shading and downtime.
-- **Climatology, not a weather forecast.** The 10-year profile reuses the 2016–2025 distribution;
-  P50/P90 describe interannual generation variability, not a forward weather prediction. The
-  25-year projection applies only panel degradation.
+- **Climatology, not a weather forecast.** The base profile reuses the 2016–2025 distribution;
+  P50/P90 and the historical-year outcome distribution describe interannual weather variability,
+  not a forward weather prediction. The 25-year projection applies only panel degradation.
 - **Uniform horizon shading.** A 5° obstruction ring is applied; real urban horizons need a
   measured azimuth/elevation profile.
-- **Indicative tariffs and export rates.** Each schedule carries a source and effective date, but
-  DISCOM orders, surcharges, state subsidies and export settlement rates change often; several
-  city export rates are flagged indicative/secondary-source in the config notes and must be
-  re-verified.
-- **Simplified net metering.** Export credit values surplus units at the configured Rs/kWh rate
-  with an eligibility multiplier; within-month retail netting, banking, caps and year-end lapse
-  rules are not modelled.
-- **No ToU tariffs or financing.** Time-of-use schedules, loans/EMI and tax depreciation are not
-  modelled; no verified ToU rates are encoded.
+- **Indicative tariffs, export rates and settlement rules.** Each block carries a source, source
+  URL, verification date and confidence flag, but DISCOM orders, surcharges, state subsidies and
+  export settlement rules change often; several blocks are `low`/`medium` confidence and
+  secondary-source and must be independently re-verified.
+- **Structural settlement models.** Hourly/monthly/annual net metering and monthly net billing
+  with export-rate/lapse/carry-forward treatments are implemented, but DISCOM-specific caps,
+  time-slot banking and nuanced carry-forward expiry rules may differ.
+- **Limited ToU and no financing.** Only Pune's sourced MSEDCL daytime rebate is encoded; other
+  ToU schedules are not fabricated. Loans/EMI and tax depreciation are not modelled.
 - **Load shape is generic.** Self-consumption uses named 24-hour presets or a custom 24-value
   shape, not metered smart-meter data. Monthly usage can be varied with a 12-value profile.
 - **Sizing approximation vs exact path.** By default other kWp sizes scale the 6.0 kWp reference
   hourly profile linearly; use `exact_sizing`/`--exact-sizing` to rebuild modules, auto-select an
-  inverter and re-run pvlib, at the cost of needing raw weather and compute time.
+  inverter and re-run pvlib (needs raw weather and compute time), or `auto_exact_sizing` to fall
+  back with a visible warning when raw weather is unavailable.
 - **India-only financial model.** Physics works anywhere, but tariffs, subsidy and net metering
   are Indian residential.
 - **Not hardened for public internet exposure.** The Flask app is intended for local/personal
