@@ -1514,7 +1514,8 @@ components:
           example: 1334.5
         p90_annual_kwh_per_kwp:
           type: number
-          example: 1366.6
+          description: Cautious solar exceedance P90 annual yield (10th percentile of historical years, below P50).
+          example: 1276.6
         generated_at:
           type: string
           format: date-time
@@ -1782,6 +1783,10 @@ components:
           type: number
     PercentileTriple:
       type: object
+      description: >-
+        Solar exceedance percentiles: P90 is the cautious/downside outcome
+        (lower yield/NPV/IRR, longer payback), P50 the median and P10 the
+        upside outcome across historical weather years.
       required:
       - p10
       - p50
@@ -1790,12 +1795,15 @@ components:
         p10:
           type: number
           nullable: true
+          description: Upside (optimistic) outcome across historical weather years.
         p50:
           type: number
           nullable: true
+          description: Median outcome across historical weather years.
         p90:
           type: number
           nullable: true
+          description: Cautious/downside outcome (solar exceedance P90) across historical weather years.
     YieldDistribution:
       type: object
       required:
@@ -1819,7 +1827,9 @@ components:
             $ref: '#/components/schemas/YieldOutcome'
         percentiles:
           type: object
-          description: P10/P50/P90 across historical weather years for each metric.
+          description: >-
+            P90 cautious / P50 median / P10 upside outcomes across historical
+            weather years for each metric (P90 is the downside case).
           additionalProperties:
             $ref: '#/components/schemas/PercentileTriple'
         base_case:
@@ -2395,15 +2405,15 @@ components:
         npv_p10_rs:
           type: number
           nullable: true
-          description: P10 NPV across historical weather years.
+          description: Upside P10 NPV across historical weather years.
         npv_p50_rs:
           type: number
           nullable: true
-          description: P50 NPV across historical weather years.
+          description: Median P50 NPV across historical weather years.
         npv_p90_rs:
           type: number
           nullable: true
-          description: P90 NPV across historical weather years.
+          description: Cautious solar exceedance P90 NPV (downside) across historical weather years.
         irr_annual_pct:
           type: number
           nullable: true

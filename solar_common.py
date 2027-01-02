@@ -1441,7 +1441,15 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 vals = [float(r[metric]) for r in outcomes if r.get(metric) is not None]
                 if not vals:
                     return {"p10": None, "p50": None, "p90": None}
-                p10, p50, p90 = np.percentile(vals, [10, 50, 90])
+                if metric == "payback_month":
+                    # Higher is worse: the cautious P90 case is the longer payback
+                    # (90th percentile of months), while P10 is the shorter upside.
+                    p10, p50, p90 = np.percentile(vals, [10, 50, 90])
+                else:
+                    # Solar exceedance convention: P90 is the cautious/downside figure,
+                    # i.e. the 10th percentile of higher-is-better outcomes, and P10 is
+                    # the optimistic 90th percentile. Thus P90 <= P50 <= P10.
+                    p10, p50, p90 = np.percentile(vals, [90, 50, 10])
                 return {
                     "p10": round(float(p10), 2),
                     "p50": round(float(p50), 2),
@@ -1467,8 +1475,10 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                     "net_profit_horizon_rs": output["result"]["net_profit_horizon_rs"],
                 },
                 "note": (
-                    "P10/P50/P90 across each historical weather year's own hourly generation profile; "
-                    "the headline result remains the multi-year climatology base case."
+                    "Solar exceedance convention across each historical weather year's own hourly "
+                    "profile: P90 is the cautious/downside case (lower NPV/IRR/yield, longer payback), "
+                    "P50 the median and P10 the upside case; the headline result remains the "
+                    "multi-year climatology base case."
                 ),
             }
 

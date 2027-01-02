@@ -947,10 +947,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
       </div>
       <div style="margin-top:16px">
-        <div class="chart-title">Historical-year outcome distribution (P10 / P50 / P90; base case remains multi-year climatology)</div>
+        <div class="chart-title">Historical-year outcome distribution (P10 upside / P50 / P90 cautious; base case remains multi-year climatology)</div>
         <div style="overflow-x:auto">
           <table id="distribution-table">
-            <thead><tr><th>Metric</th><th class="num">P10</th><th class="num">P50</th><th class="num">P90</th></tr></thead>
+            <thead><tr><th>Metric</th><th class="num">P10 upside</th><th class="num">P50</th><th class="num">P90 cautious</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

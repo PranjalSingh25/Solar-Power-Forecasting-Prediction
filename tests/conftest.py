@@ -81,7 +81,7 @@ def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: flo
             "month": mo,
             "kwh_per_kwp": round(float(monthly_kwh[mo - 1]), 2),
             "p50_kwh_per_kwp": round(float(monthly_kwh[mo - 1] * 0.97), 2),
-            "p90_kwh_per_kwp": round(float(monthly_kwh[mo - 1] * 1.06), 2),
+            "p90_kwh_per_kwp": round(float(monthly_kwh[mo - 1] * 0.94), 2),
             "n_years": 10,
         }
         for mo in range(1, 13)
@@ -109,7 +109,7 @@ def _write_synthetic_profile(sites_dir: Path, city: str, site: dict, factor: flo
         "n_years": 10,
         "annual_kwh_per_kwp": round(annual, 1),
         "p50_annual_kwh_per_kwp": round(annual * 0.97, 1),
-        "p90_annual_kwh_per_kwp": round(annual * 1.06, 1),
+        "p90_annual_kwh_per_kwp": round(annual * 0.94, 1),
         "by_year_kwh_per_kwp": {str(y): round(annual * (0.97 + 0.006 * i), 1) for i, y in enumerate(range(2016, 2026))},
         "monthly_profile": profile,
         "representative_year": year,

@@ -900,7 +900,15 @@ class TestSettlementAndProvenance:
             vals = pct[metric]
             assert set(vals) == {"p10", "p50", "p90"}
             if vals["p10"] is not None:
-                assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
+                if metric == "payback_month":
+                    # Longer payback is the cautious outcome.
+                    assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
+                else:
+                    # Solar exceedance convention: P90 is cautious/downside.
+                    assert vals["p90"] <= vals["p50"] <= vals["p10"], metric
+        assert pct["npv_rs"]["p90"] < pct["npv_rs"]["p50"] < pct["npv_rs"]["p10"]
+        assert pct["payback_month"]["p10"] <= pct["payback_month"]["p90"]
+        assert "P90 is the cautious" in dist["note"]
         assert dist["base_case"]["npv_rs"] == out["result"]["npv_rs"]
         yields = {o["year"]: o["specific_yield_kwh_per_kwp"] for o in dist["outcomes"]}
         assert yields[2021] < yields[2022] < yields[2023]
@@ -1179,6 +1187,60 @@ class TestStage2Helpers:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Stage 4 helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestStage4Helpers:
+    def test_profile_p90_is_cautious_lower_exceedance_percentile(self, tmp_path):
+        from stage4_forecast_10yr import profile_from_processed
+
+        frames = []
+        for year, factor in ((2019, 0.9), (2020, 1.0), (2021, 1.1)):
+            idx = pd.date_range(f"{year}-01-01", f"{year}-12-31 23:00", freq="h")
+            hours = idx.hour.to_numpy()
+            watts = np.where((hours >= 6) & (hours <= 17), 1000.0 * factor, 0.0)
+            frames.append(pd.DataFrame({
+                "Timestamp": idx.strftime("%Y-%m-%d %H:%M:%S"),
+                "ac_power_shaded_W": watts,
+            }))
+        processed = tmp_path / "delhi_hourly.csv"
+        pd.concat(frames, ignore_index=True).to_csv(processed, index=False)
+        sim_meta = {
+            "lat": 28.6139,
+            "lon": 77.2090,
+            "tilt_deg": 20.0,
+            "azimuth_deg": 180.0,
+            "system": {
+                "system_kwp": 1.0,
+                "module": "SYNTHETIC",
+                "inverter": "SYNTHETIC",
+                "dc_ac_ratio": 1.2,
+                "losses_pct_total": 11.0,
+                "layout_mode": "configured",
+            },
+            "results": {"horizon_shading_loss_pct": 0.0},
+            "weather": {
+                "weather_source": "synthetic fixture",
+                "start": "2019-01-01",
+                "end": "2021-12-31",
+            },
+        }
+        config = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+        meta = profile_from_processed(
+            "delhi", config, processed, sim_meta,
+            sites_dir=tmp_path / "sites", write_plot=False,
+        )
+        prof = pd.DataFrame(meta["monthly_profile"])
+        assert (prof["p90_kwh_per_kwp"] <= prof["p50_kwh_per_kwp"]).all()
+        assert (prof["p90_kwh_per_kwp"] < prof["p50_kwh_per_kwp"]).any()
+        assert meta["p90_annual_kwh_per_kwp"] < meta["p50_annual_kwh_per_kwp"]
+        annual = list(meta["by_year_kwh_per_kwp"].values())
+        assert meta["p90_annual_kwh_per_kwp"] == pytest.approx(
+            float(np.percentile(annual, 10)), abs=0.2
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # API
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1297,7 +1359,10 @@ class TestAPI:
         assert dist["base_case"]["npv_rs"] == res["npv_rs"]
         assert len(dist["outcomes"]) == 3
         for metric, vals in dist["percentiles"].items():
-            assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
+            if metric == "payback_month":
+                assert vals["p10"] <= vals["p50"] <= vals["p90"], metric
+            else:
+                assert vals["p90"] <= vals["p50"] <= vals["p10"], metric
         # Legacy alias accepts the same payload.
         alias = client.post("/roi-report", json=valid_payload)
         assert alias.status_code == 200
@@ -1823,8 +1888,8 @@ class TestRealArtifacts:
             assert len(prof) == 12, city
             assert list(prof["month"].astype(int)) == list(range(1, 13)), city
             assert (prof["kwh_per_kwp"] > 0).all(), city
-            assert (prof["p50_kwh_per_kwp"] <= prof["p90_kwh_per_kwp"]).all(), city
-            assert meta["p50_annual_kwh_per_kwp"] <= meta["p90_annual_kwh_per_kwp"], city
+            assert (prof["p90_kwh_per_kwp"] <= prof["p50_kwh_per_kwp"]).all(), city
+            assert meta["p90_annual_kwh_per_kwp"] <= meta["p50_annual_kwh_per_kwp"], city
             assert abs(prof["kwh_per_kwp"].sum() - meta["annual_kwh_per_kwp"]) < 3.0, city
             assert meta["lat"] == pytest.approx(config["sites"][city]["lat"])
             assert meta["lon"] == pytest.approx(config["sites"][city]["lon"])

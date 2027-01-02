@@ -103,9 +103,10 @@ NASA POWER hourly weather (2016-2025, UTC)
    nameplate 1.0, availability 1.5). A uniform 5° horizon ring is applied as beam-only shading.
 
 3. **Generation profile** — Only complete local calendar years count (10 years: 2016–2025).
-   The pipeline builds a per-site monthly generation profile per kWp, P50 and P90 annual yields,
-   a representative-year hourly profile normalised to 1 kWp and per-year hourly profiles used for
-   the historical-weather-year outcome distribution.
+   The pipeline builds a per-site monthly generation profile per kWp, P50 and P90 annual yields
+   (solar exceedance convention: P90 is the cautious value, below P50), a representative-year hourly
+   profile normalised to 1 kWp and per-year hourly profiles used for the historical-weather-year
+   outcome distribution.
 
 4. **Finance** — The monthly model runs over a 25-year horizon (default):
    - **Generation:** monthly profile scaled by system size (or re-simulated in pvlib with
@@ -148,7 +149,7 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 | Metric | Value |
 |---|---:|
 | Specific yield (10-year mean) | 1,327 kWh/kWp/year |
-| P50 / P90 annual yield | 1,334 / 1,367 kWh/kWp |
+| P50 / P90 annual yield (P90 cautious) | 1,334 / 1,277 kWh/kWp |
 | Year 1 generation | 7,961 kWh |
 | Year 10 generation | 7,610 kWh |
 | Year 25 generation | 7,058 kWh |
@@ -165,7 +166,7 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 | **Annual IRR** | **27.47%** |
 | Self-consumed / exported | 46,582 / 1,40,940 kWh |
 | Retail-offset / credited / lapsed exports | 88,418 / 51,321 / 0 kWh |
-| Historical-year NPV P10 / P50 / P90 | Rs 4,29,924 / Rs 4,64,982 / Rs 4,83,844 |
+| Historical-year NPV P10 upside / P50 / P90 cautious | Rs 4,83,844 / Rs 4,64,982 / Rs 4,29,924 |
 | CO2 offset (25 years) | 153.8 tonnes |
 
 **Export-rate sensitivity for Delhi**
@@ -191,7 +192,7 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 | Hyderabad | 1,347 | 1,341 | 2.57 | 3 years 10 months | 32.54% | Rs 5,80,872 |
 | Chennai | 1,337 | 1,327 | 3.61* | 4 years 11 months | 24.66% | Rs 4,02,449 |
 | Kolkata | 1,211 | 1,227 | 2.75 | 4 years 1 month | 30.15% | Rs 5,38,317 |
-| Pune | 1,333 | 1,348 | 2.82 | 2 years 2 months | 64.59% | Rs 13,09,200 |
+| Pune | 1,333 | 1,348 | 2.82 | 2 years 2 months | —† | Rs 13,09,200 |
 | Ahmedabad | 1,503 | 1,491 | 2.25 | 2 years 11 months | 43.85% | Rs 8,46,641 |
 | Jaipur | 1,501 | 1,501 | 3.26 | 3 years 3 months | 37.39% | Rs 7,09,132 |
 | Lucknow | 1,292 | 1,290 | 2.00 | 4 years 9 months | 25.88% | Rs 4,28,011 |
@@ -212,6 +213,10 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 > and/or secondary-source in `config/config.json` — including Rajasthan and Madhya Pradesh
 > buy-out values, Kolkata, Hyderabad, Gujarat and Uttar Pradesh. Re-verify the current DISCOM
 > order and settlement rules before relying on these numbers.
+>
+> † Pune's modelled IRR is intentionally not quoted: its high headline return is driven by MSEDCL
+> tariff/ToU and settlement/export assumptions that are only partly verified, and MERC's 2026
+> size-dependent banking/surplus rules are approximated by the single annual baseline.
 
 ---
 
@@ -416,7 +421,7 @@ curl -X POST http://127.0.0.1:5001/api/v1/roi-report \
     "method": "historical_weather_years",
     "years": [2016, "...", 2025],
     "percentiles": {
-      "npv_rs": { "p10": 429923.8, "p50": 464981.5, "p90": 483844.4 }
+      "npv_rs": { "p10": 483844.4, "p50": 464981.5, "p90": 429923.8 }
     },
     "outcomes": ["..."]
   },
@@ -522,7 +527,7 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 | Tariff components | Slabs/usage tiers + per-unit add-on + FAC + free units, then surcharge and electricity duty; optional sourced ToU delta weighted by load shape, with optional per-slot calendar-month filters | Per-site config with provenance/confidence; enabled ToU requires source/URL/date/confidence and non-overlapping slots; ToU encoded only for Pune (9am–5pm, -Rs 0.85/kWh) |
 | Self-consumption | Hourly representative-year generation vs 24-hour load profile × monthly usage; optional Jan–Dec usage profile | Named load profiles (`residential` default, `evening_heavy`, `daytime_heavy`, `flat`) or custom 24 weights |
 | Generation basis | Linear scaling from the site's reference kWp profile (default); opt-in `exact_sizing` or `auto_exact_sizing` re-runs pvlib with auto-selected inverter | Tested on 6.0 kWp reference design; exact path cached; auto mode warns on fallback |
-| Historical-year distribution | Replays per-year hourly profiles for 2016–2025; reports per-year outcomes and P10/P50/P90 while multi-year climatology stays the base case | Present when per-year profiles exist; omitted otherwise |
+| Historical-year distribution | Replays per-year hourly profiles for 2016–2025; reports per-year outcomes and P90 cautious / P50 / P10 upside percentiles while multi-year climatology stays the base case | Present when per-year profiles exist; omitted otherwise |
 | CO2 factor | 0.82 kg/kWh | CEA India grid factor (indicative) |
 | Tariff basis | Per-site slab schedule with `source`, `source_url`, `effective_from`, `verified_on`, `confidence` and `note` in `config/config.json` | See `GET /api/v1/sites` |
 
@@ -553,8 +558,9 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 python -m pytest tests -q
 ```
 
-- **211 tests** (204 pass + 7 real-artifact skips on a fresh clone) run without network access or
-  pre-generated data. They use synthetic per-city profiles and cover the financial engine,
+- **227 tests** (220 pass + 7 real-artifact skips on a fresh clone; all 227 pass when generated
+  data is present) run without network access or pre-generated data. They use synthetic per-city
+  profiles and cover the financial engine,
   tariff components/ToU/subsidy math, settlement modes/surplus treatments/caps/expiry, optional
   financing/EMI and tax-shield math, ToU validation/seasonal slots, provenance/confidence
   config, historical-year P10/P50/P90 distribution, export-rate/load-profile/state-subsidy

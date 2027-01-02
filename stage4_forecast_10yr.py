@@ -3,7 +3,8 @@
 Builds, for one configured site, from the Stage 2 hourly simulation:
 
 - ``data/processed/sites/<city>.json``  monthly generation climatology per kWp
-  (mean, P50, P90 across years) + annual yield + provenance metadata.
+  (mean, P50, P90 across years; solar exceedance P90 = cautious 10th percentile)
+  + annual yield + provenance metadata.
 - ``data/processed/sites/<city>_hourly_1kwp.csv.gz``  one representative year
   (median-yield year) of hourly generation per kWp, used by the finance engine
   to split self-consumed vs exported units.
@@ -68,9 +69,10 @@ def _plot_profile(key: str, meta: dict, by_year: pd.Series, forecast_years: int,
     ax.bar(months, prof["kwh_per_kwp"] * kwh_ref, color="steelblue", alpha=0.85,
            label=f"Mean ({kwh_ref:.2f} kWp reference)")
     ax.errorbar(months, prof["p50_kwh_per_kwp"] * kwh_ref,
-                yerr=[np.maximum(prof["p50_kwh_per_kwp"] - prof["p50_kwh_per_kwp"], 0),
-                      (prof["p90_kwh_per_kwp"] - prof["p50_kwh_per_kwp"]).clip(lower=0) * kwh_ref],
-                fmt="none", ecolor="#c0392b", capsize=3, label="P50 to P90 across years")
+                yerr=[(prof["p50_kwh_per_kwp"] - prof["p90_kwh_per_kwp"]).clip(lower=0) * kwh_ref,
+                      np.zeros(len(months))],
+                fmt="none", ecolor="#c0392b", capsize=3,
+                label="P50 down to P90 (cautious, 90% exceedance)")
     ax.set_xticks(months)
     ax.set_xticklabels(MONTH_LABELS)
     ax.set_ylabel("kWh per month")
@@ -150,7 +152,9 @@ def profile_from_processed(city: str, config: dict, processed_csv: Path, sim_met
             "month": mo,
             "kwh_per_kwp": round(float(vals.mean()), 2),
             "p50_kwh_per_kwp": round(float(np.percentile(vals, 50)), 2),
-            "p90_kwh_per_kwp": round(float(np.percentile(vals, 90)), 2),
+            # Solar exceedance convention: P90 is the cautious yield exceeded in 90% of years,
+            # i.e. the 10th percentile of the historical distribution (below P50).
+            "p90_kwh_per_kwp": round(float(np.percentile(vals, 10)), 2),
             "n_years": int(len(vals)),
         })
 
@@ -224,7 +228,7 @@ def profile_from_processed(city: str, config: dict, processed_csv: Path, sim_met
         "years_used": [int(y) for y in annual.index],
         "annual_kwh_per_kwp": round(float(annual.mean()), 1),
         "p50_annual_kwh_per_kwp": round(median_annual, 1),
-        "p90_annual_kwh_per_kwp": round(float(np.percentile(annual.values, 90)), 1),
+        "p90_annual_kwh_per_kwp": round(float(np.percentile(annual.values, 10)), 1),
         "by_year_kwh_per_kwp": {str(int(y)): round(float(v), 1) for y, v in annual.items()},
         "by_year_monthly_kwh_per_kwp": by_year_monthly,
         "monthly_profile": profile_rows,
@@ -281,7 +285,7 @@ def main(argv=None) -> int:
         try:
             meta = build_forecast(c, config)
             print(f"  [OK] {c:12s} {meta['annual_kwh_per_kwp']:>7,.0f} kWh/kWp/yr  "
-                  f"P50 {meta['p50_annual_kwh_per_kwp']:>7,.0f}  P90 {meta['p90_annual_kwh_per_kwp']:>7,.0f}  "
+                  f"P50 {meta['p50_annual_kwh_per_kwp']:>7,.0f}  P90(cautious) {meta['p90_annual_kwh_per_kwp']:>7,.0f}  "
                   f"({meta['n_years']} yrs)")
         except Exception as exc:
             log.error("[%s] FAILED: %s", c, exc)

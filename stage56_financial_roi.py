@@ -267,10 +267,11 @@ def plot_roi(result: dict) -> Path:
         ax.bar(labels, npvs, color="#8e6bbf", alpha=0.85)
         pct = (dist.get("percentiles") or {}).get("npv_rs") or {}
         colors = {"p10": "#c0392b", "p50": "#2980b9", "p90": "#27ae60"}
+        labels = {"p10": "P10 (upside)", "p50": "P50", "p90": "P90 (cautious)"}
         for key in ("p10", "p50", "p90"):
             if pct.get(key) is not None:
                 ax.axhline(float(pct[key]) / 1e5, color=colors[key], linestyle="--",
-                           linewidth=1.2, label=key.upper())
+                           linewidth=1.2, label=labels[key])
         ax.set_title("Historical-year NPV by Weather Year (Rs lakh)")
         ax.set_ylabel("NPV (Rs lakh)")
         ax.tick_params(axis="x", labelsize=8)
@@ -294,7 +295,8 @@ def plot_roi(result: dict) -> Path:
         f"Confidence: {settlement.get('confidence', 'unverified')}",
         f"Tariff confidence: {basis.get('confidence', 'unverified')}",
         f"ToU: {'configured' if tou else 'not applied'}",
-        f"NPV P10/P50/P90 (Rs): {npv_pct.get('p10', 'n/a')} / {npv_pct.get('p50', 'n/a')} / {npv_pct.get('p90', 'n/a')}",
+        f"NPV P90(cautious)/P50/P10(upside) (Rs): {npv_pct.get('p90', 'n/a')} / "
+        f"{npv_pct.get('p50', 'n/a')} / {npv_pct.get('p10', 'n/a')}",
     ]
     for warning in result.get("warnings", []):
         lines.append("WARNING: " + warning.get("message", ""))
@@ -380,8 +382,9 @@ def print_summary(result: dict) -> None:
           f"credited: {r.get('credited_export_kwh', 0):,.0f} kWh | lapsed: {r.get('lapsed_kwh', 0):,.0f} kWh")
     npv_pct = dist_pct.get("npv_rs") or {}
     if dist:
-        print(f"  Historical-year NPV:   P10 Rs {npv_pct.get('p10', 'n/a')} | P50 Rs {npv_pct.get('p50', 'n/a')} "
-              f"| P90 Rs {npv_pct.get('p90', 'n/a')} ({len(dist.get('years', []))} weather years)")
+        print(f"  Historical-year NPV:   P90 (cautious) Rs {npv_pct.get('p90', 'n/a')} | "
+              f"P50 Rs {npv_pct.get('p50', 'n/a')} | P10 (upside) Rs {npv_pct.get('p10', 'n/a')} "
+              f"({len(dist.get('years', []))} weather years)")
     for warning in result.get("warnings", []):
         print(f"  WARNING:               {warning.get('message', warning)}")
     print(f"  CO2 offset:            {r['co2_saved_tonnes']:,.1f} tonnes")

@@ -217,9 +217,9 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Payback - discounted (years)", res["payback_discounted_years"]),
         ("Net profit over horizon (Rs)", res["net_profit_horizon_rs"]),
         ("NPV (Rs)", res["npv_rs"]),
-        ("Historical-year NPV P10 (Rs)", npv_dist.get("p10")),
+        ("Historical-year NPV P10 upside (Rs)", npv_dist.get("p10")),
         ("Historical-year NPV P50 (Rs)", npv_dist.get("p50")),
-        ("Historical-year NPV P90 (Rs)", npv_dist.get("p90")),
+        ("Historical-year NPV P90 cautious (Rs)", npv_dist.get("p90")),
         ("Annual IRR (%)", res["irr_annual_pct"]),
         ("Total generation (kWh)", res["total_kwh"]),
         ("Self-consumed (kWh)", res["self_consumed_kwh"]),
@@ -316,7 +316,7 @@ def projection_xlsx(projection: dict) -> bytes:
         pct = dist.get("percentiles", {})
         write_rows(
             ws2,
-            ["Metric", "P10", "P50", "P90"],
+            ["Metric", "P10 upside", "P50", "P90 cautious"],
             [[name, vals.get("p10"), vals.get("p50"), vals.get("p90")]
              for name, vals in pct.items()],
         )
