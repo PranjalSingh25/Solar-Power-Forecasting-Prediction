@@ -236,39 +236,135 @@ def _select_slabs(units: float, tariff: dict) -> list:
     return tariff["slabs"]
 
 
-def _tou_weighted_delta(tariff: dict, load_shape=None) -> float:
+def _tou_slot_hours(slot: dict) -> set[int]:
+    start = int(slot["start_hour"])
+    end = int(slot["end_hour"])
+    if start < end:
+        return set(range(start, end))
+    return set(range(start, 24)) | set(range(0, end))
+
+
+def _resolve_tou(tariff: dict) -> dict | None:
+    """Validate and resolve an enabled ToU/ToD schedule.
+
+    Disabled or absent schedules return ``None``. An enabled schedule must
+    carry full provenance (source, source_url, verified_on, confidence) and a
+    non-empty slot list; overlapping slots are rejected so load-shape deltas
+    can never be double-counted. Slots may optionally restrict themselves to
+    specific calendar ``months`` (1-12) and may wrap past midnight.
+    """
+    tou = tariff.get("tou")
+    if tou is None:
+        return None
+    if not isinstance(tou, dict):
+        raise ValueError("tariff.tou must be an object or null")
+    if not tou.get("enabled"):
+        return None
+    for field in ("source", "source_url", "verified_on", "confidence"):
+        value = tou.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"enabled tariff.tou requires a non-empty '{field}'")
+    confidence = tou["confidence"].strip().lower()
+    if confidence not in {"low", "medium", "high"}:
+        raise ValueError("enabled tariff.tou confidence must be low, medium or high")
+    raw_slots = tou.get("slots")
+    if not isinstance(raw_slots, list) or not raw_slots:
+        raise ValueError("enabled tariff.tou requires a non-empty slots list")
+
+    slots: list[dict] = []
+    for idx, slot in enumerate(raw_slots, start=1):
+        if not isinstance(slot, dict):
+            raise ValueError(f"tariff.tou.slots[{idx}] must be an object")
+        start = slot.get("start_hour")
+        end = slot.get("end_hour")
+        for name, value in (("start_hour", start), ("end_hour", end)):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"tariff.tou.slots[{idx}].{name} must be an integer hour")
+        if not 0 <= start <= 23:
+            raise ValueError(f"tariff.tou.slots[{idx}].start_hour must be between 0 and 23")
+        if not 1 <= end <= 24:
+            raise ValueError(f"tariff.tou.slots[{idx}].end_hour must be between 1 and 24")
+        if start == end:
+            raise ValueError(f"tariff.tou.slots[{idx}] start_hour and end_hour must differ")
+        delta = _require_finite_number(
+            f"tariff.tou.slots[{idx}].delta_rs_per_kwh",
+            slot.get("delta_rs_per_kwh"), minimum=-20.0, maximum=20.0,
+        )
+        months = slot.get("months")
+        clean_months = None
+        if months is not None:
+            if not isinstance(months, list) or not months:
+                raise ValueError(f"tariff.tou.slots[{idx}].months must be a non-empty list of months (1-12)")
+            clean = []
+            for m in months:
+                if isinstance(m, bool) or not isinstance(m, int) or not 1 <= m <= 12:
+                    raise ValueError(f"tariff.tou.slots[{idx}].months values must be integers 1-12")
+                clean.append(m)
+            clean_months = sorted(set(clean))
+        resolved = {
+            "start_hour": start,
+            "end_hour": end,
+            "delta_rs_per_kwh": float(delta),
+        }
+        if clean_months is not None:
+            resolved["months"] = clean_months
+        if slot.get("label") is not None:
+            resolved["label"] = str(slot["label"])
+        slots.append(resolved)
+
+    for i in range(len(slots)):
+        hours_i = _tou_slot_hours(slots[i])
+        months_i = slots[i].get("months")
+        for j in range(i + 1, len(slots)):
+            if not (hours_i & _tou_slot_hours(slots[j])):
+                continue
+            months_j = slots[j].get("months")
+            if months_i is None or months_j is None or (set(months_i) & set(months_j)):
+                raise ValueError(
+                    f"tariff.tou.slots[{i + 1}] and slots[{j + 1}] overlap; split schedules must not double-count hours"
+                )
+
+    resolved = {
+        "enabled": True,
+        "slots": slots,
+        "source": tou["source"],
+        "source_url": tou["source_url"],
+        "verified_on": tou["verified_on"],
+        "confidence": confidence,
+    }
+    if tou.get("note") is not None:
+        resolved["note"] = tou["note"]
+    return resolved
+
+
+def _tou_weighted_delta(tariff: dict, load_shape=None, month: int | None = None) -> float:
     """Load-shape-weighted ToU delta in Rs/kWh (raw, before multiplier/duty).
 
     Returns 0 when the tariff has no enabled ``tou`` schedule. Only schedules
     with a sourced/verified block are enabled in config; unsourced ToU rates
-    are never inferred.
+    are never inferred. When ``month`` is supplied, slots with a ``months``
+    filter apply only in those calendar months.
     """
-    tou = tariff.get("tou")
-    if not isinstance(tou, dict) or not tou.get("enabled"):
-        return 0.0
-    slots = tou.get("slots") or []
-    if not slots:
+    tou = _resolve_tou(tariff)
+    if not tou:
         return 0.0
     shape = (_normalise_load_shape(load_shape) if load_shape is not None
              else np.full(24, 1.0 / 24.0))
     total = 0.0
     for hour in range(24):
         delta = 0.0
-        for slot in slots:
-            start = int(slot["start_hour"])
-            end = int(slot["end_hour"])
-            if start <= end:
-                in_slot = start <= hour < end
-            else:  # wraps past midnight
-                in_slot = hour >= start or hour < end
-            if in_slot:
+        for slot in tou["slots"]:
+            slot_months = slot.get("months")
+            if month is not None and slot_months and int(month) not in slot_months:
+                continue
+            if hour in _tou_slot_hours(slot):
                 delta += float(slot["delta_rs_per_kwh"])
         total += float(shape[hour]) * delta
     return total
 
 
 def energy_charge(units: float, tariff: dict, multiplier: float = 1.0,
-                  load_shape=None) -> float:
+                  load_shape=None, month: int | None = None) -> float:
     """Progressive slab energy charge for ``units`` kWh in one month.
 
     ``multiplier`` scales all tariff rates (used for tariff escalation).
@@ -277,7 +373,7 @@ def energy_charge(units: float, tariff: dict, multiplier: float = 1.0,
     units waived), ``surcharge_pct`` (regulatory surcharge + tax) and
     ``duty_pct`` (electricity duty on the energy charge). When the tariff has
     an enabled, sourced ``tou`` block, the load-shape-weighted ToU delta is
-    included in the energy charge.
+    included in the energy charge (seasonal slots filtered by ``month``).
     """
     units = float(units)
     if units <= 0:
@@ -285,7 +381,7 @@ def energy_charge(units: float, tariff: dict, multiplier: float = 1.0,
     slabs = _select_slabs(units, tariff)
     addon = float(tariff.get("per_unit_addon", 0.0)) * multiplier
     fac = float(tariff.get("fac_rs_per_kwh", 0.0)) * multiplier
-    tou_delta = _tou_weighted_delta(tariff, load_shape) * multiplier
+    tou_delta = _tou_weighted_delta(tariff, load_shape, month=month) * multiplier
     surcharge = float(tariff.get("surcharge_pct", 0.0))
     duty = float(tariff.get("duty_pct", 0.0))
     free_units = max(0.0, float(tariff.get("free_units_kwh", 0.0)))
@@ -311,7 +407,7 @@ def energy_charge(units: float, tariff: dict, multiplier: float = 1.0,
 
 
 def blended_tariff(units: float, tariff: dict, multiplier: float = 1.0,
-                   load_shape=None) -> float:
+                   load_shape=None, month: int | None = None) -> float:
     """Average effective Rs/kWh for a consumer using ``units`` kWh in a month.
 
     Used to value exported units, so exports are credited at the consumer's
@@ -319,11 +415,11 @@ def blended_tariff(units: float, tariff: dict, multiplier: float = 1.0,
     top-slab marginal rate is used.
     """
     if units > 0:
-        return energy_charge(units, tariff, multiplier, load_shape=load_shape) / units
+        return energy_charge(units, tariff, multiplier, load_shape=load_shape, month=month) / units
     slabs = _select_slabs(0.0, tariff)
     top = float(slabs[-1]["rate"]) * multiplier + float(tariff.get("per_unit_addon", 0.0)) * multiplier
     top += (float(tariff.get("fac_rs_per_kwh", 0.0))
-            + _tou_weighted_delta(tariff, load_shape)) * multiplier
+            + _tou_weighted_delta(tariff, load_shape, month=month)) * multiplier
     return top * (1.0 + float(tariff.get("surcharge_pct", 0.0))) * (
         1.0 + float(tariff.get("duty_pct", 0.0))
     )
@@ -567,12 +663,25 @@ def _resolve_settlement(site: dict) -> dict:
             f"Unknown surplus_treatment '{treatment}'. Supported: {', '.join(sorted(SETTLEMENT_TREATMENTS))}"
         )
     settlement_month = cfg.get("settlement_month")
+    bank_cap_kwh = cfg.get("bank_cap_kwh")
+    expiry_months = cfg.get("carry_forward_expiry_months")
+    credit_cap = cfg.get("annual_credited_export_cap_kwh")
     if mode == "annual_net_metering":
         if settlement_month is None:
             settlement_month = 3
         if isinstance(settlement_month, bool) or not isinstance(settlement_month, int) \
                 or not 1 <= settlement_month <= 12:
             raise ValueError("settlement_month must be an integer between 1 and 12")
+        if bank_cap_kwh is not None:
+            bank_cap_kwh = _require_finite_number(
+                "settlement.bank_cap_kwh", bank_cap_kwh, minimum=0, maximum=1e7)
+        if expiry_months is not None:
+            if isinstance(expiry_months, bool) or not isinstance(expiry_months, int) \
+                    or not 1 <= expiry_months <= 60:
+                raise ValueError("settlement.carry_forward_expiry_months must be an integer between 1 and 60 or null")
+        if credit_cap is not None:
+            credit_cap = _require_finite_number(
+                "settlement.annual_credited_export_cap_kwh", credit_cap, minimum=0, maximum=1e7)
     else:
         if settlement_month is not None:
             raise ValueError(
@@ -583,11 +692,21 @@ def _resolve_settlement(site: dict) -> dict:
                 f"surplus_treatment '{treatment}' is only supported for annual_net_metering; "
                 f"mode '{mode}' requires surplus_treatment 'export_rate'"
             )
+        for key, value in (
+            ("bank_cap_kwh", bank_cap_kwh),
+            ("carry_forward_expiry_months", expiry_months),
+            ("annual_credited_export_cap_kwh", credit_cap),
+        ):
+            if value is not None:
+                raise ValueError(f"settlement.{key} is only supported for annual_net_metering, not '{mode}'")
     return {
         "mode": mode,
         "settlement_month": settlement_month,
         "surplus_treatment": treatment,
         "description": SETTLEMENT_DESCRIPTIONS[mode],
+        "bank_cap_kwh": None if bank_cap_kwh is None else round(float(bank_cap_kwh), 2),
+        "carry_forward_expiry_months": expiry_months,
+        "annual_credited_export_cap_kwh": None if credit_cap is None else round(float(credit_cap), 2),
         "source": cfg.get("source"),
         "source_url": cfg.get("source_url"),
         "verified_on": cfg.get("verified_on"),
@@ -615,6 +734,99 @@ def _resolve_state_subsidy(site: dict, system_kwp: float, state_subsidy_rs=_UNSE
     return round(max(0.0, total), 2)
 
 
+def _resolve_financing(fin: dict, net_cost: float, loan_fraction=_UNSET,
+                       loan_interest_rate=_UNSET, loan_tenure_years=_UNSET) -> dict:
+    """Resolve optional loan/EMI assumptions on the post-subsidy net cost.
+
+    ``loan_fraction`` of the net investment is financed with a reducing-balance
+    monthly EMI at nominal annual ``loan_interest_rate`` over
+    ``loan_tenure_years``. A zero fraction disables financing.
+    """
+    cfg = fin.get("financing") if isinstance(fin.get("financing"), dict) else {}
+    fraction = _require_finite_number(
+        "loan_fraction",
+        cfg.get("loan_fraction", 0.0) if loan_fraction is _UNSET else loan_fraction,
+        minimum=0.0, maximum=1.0,
+    )
+    rate = _require_finite_number(
+        "loan_interest_rate",
+        cfg.get("loan_interest_rate", 0.0) if loan_interest_rate is _UNSET else loan_interest_rate,
+        minimum=0.0, maximum=0.40,
+    )
+    tenure_raw = cfg.get("loan_tenure_years", 5) if loan_tenure_years is _UNSET else loan_tenure_years
+    if isinstance(tenure_raw, bool) or not isinstance(tenure_raw, (int, float, np.integer, np.floating)) \
+            or float(tenure_raw) != int(tenure_raw):
+        raise ValueError("loan_tenure_years must be an integer")
+    tenure = int(tenure_raw)
+    if not 1 <= tenure <= 30:
+        raise ValueError("loan_tenure_years must be between 1 and 30")
+
+    principal = float(net_cost) * fraction
+    months = tenure * 12
+    if principal <= 1e-9:
+        monthly_emi = 0.0
+        principal = 0.0
+    else:
+        monthly_rate = rate / 12.0
+        if monthly_rate == 0.0:
+            monthly_emi = principal / months
+        else:
+            growth = (1.0 + monthly_rate) ** months
+            monthly_emi = principal * monthly_rate * growth / (growth - 1.0)
+    return {
+        "loan_fraction": round(float(fraction), 6),
+        "loan_interest_rate": round(float(rate), 6),
+        "loan_tenure_years": tenure,
+        "loan_tenure_months": months,
+        "loan_principal_rs": round(principal, 2),
+        "monthly_emi_rs": round(monthly_emi, 2),
+        "upfront_equity_rs": round(max(0.0, float(net_cost) - principal), 2),
+        "enabled": bool(principal > 0),
+    }
+
+
+def _resolve_tax(fin: dict, install_cost_rs: float, net_cost: float,
+                 tax_enabled=_UNSET, tax_rate=_UNSET, depreciation_rate=_UNSET) -> dict:
+    """Resolve optional accelerated-depreciation tax shield assumptions.
+
+    Disabled by default. The tax shield is depreciation x tax_rate on a 40%
+    written-down-value schedule when configured; residential self-use systems
+    generally cannot claim business depreciation, so callers must opt in.
+    """
+    cfg = fin.get("tax") if isinstance(fin.get("tax"), dict) else {}
+    enabled_raw = cfg.get("enabled", False) if tax_enabled is _UNSET else tax_enabled
+    if not isinstance(enabled_raw, bool):
+        raise ValueError("tax_enabled must be true or false")
+    rate = _require_finite_number(
+        "tax_rate",
+        cfg.get("tax_rate", 0.0) if tax_rate is _UNSET else tax_rate,
+        minimum=0.0, maximum=0.60,
+    )
+    dep_rate = _require_finite_number(
+        "depreciation_rate",
+        cfg.get("depreciation_rate", 0.0) if depreciation_rate is _UNSET else depreciation_rate,
+        minimum=0.0, maximum=1.0,
+    )
+    basis_name = cfg.get("depreciation_basis", "net_investment")
+    if basis_name not in {"net_investment", "install_cost"}:
+        raise ValueError("finance.tax.depreciation_basis must be 'net_investment' or 'install_cost'")
+    if enabled_raw and (rate <= 0.0 or dep_rate <= 0.0):
+        raise ValueError("tax_enabled requires tax_rate > 0 and depreciation_rate > 0")
+    basis_rs = float(net_cost) if basis_name == "net_investment" else float(install_cost_rs)
+    return {
+        "enabled": bool(enabled_raw),
+        "tax_rate": round(float(rate), 6),
+        "depreciation_rate": round(float(dep_rate), 6),
+        "depreciation_basis": basis_name,
+        "depreciation_basis_rs": round(basis_rs, 2),
+        "source": cfg.get("source"),
+        "source_url": cfg.get("source_url"),
+        "verified_on": cfg.get("verified_on"),
+        "confidence": cfg.get("confidence", "unverified"),
+        "note": cfg.get("note"),
+    }
+
+
 def project_system(*, config: dict, city: str, system_kwp: float, install_cost_rs: float,
                    monthly_usage_kwh: float,
                    monthly_profile=None, hourly_kwh_per_kwp: pd.Series | None = None,
@@ -626,6 +838,9 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                    monthly_usage_profile_kwh=_UNSET, load_profile=_UNSET,
                    load_shape_hourly=_UNSET, export_rate_rs_per_kwh=_UNSET,
                    state_subsidy_rs=_UNSET, generation_factor=_UNSET,
+                   loan_fraction=_UNSET, loan_interest_rate=_UNSET,
+                   loan_tenure_years=_UNSET, tax_enabled=_UNSET,
+                   tax_rate=_UNSET, depreciation_rate=_UNSET,
                    yearly_hourly_profiles: dict | None = None,
                    include_sensitivity: bool = True,
                    include_historical_distribution: bool = True) -> dict:
@@ -715,6 +930,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         raise ValueError("monthly_profile contains invalid kwh_per_kwp values")
 
     tariff = site["tariff"]
+    tou_resolved = _resolve_tou(tariff)
     settlement = _resolve_settlement(site)
 
     # Self-consumption ratio per calendar month.
@@ -749,6 +965,22 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     total_subsidy = pm_subsidy + state_subsidy
     net_cost = max(0.0, install_cost_rs - total_subsidy)
 
+    financing = _resolve_financing(
+        fin, net_cost, loan_fraction=loan_fraction,
+        loan_interest_rate=loan_interest_rate, loan_tenure_years=loan_tenure_years,
+    )
+    tax = _resolve_tax(
+        fin, install_cost_rs, net_cost, tax_enabled=tax_enabled,
+        tax_rate=tax_rate, depreciation_rate=depreciation_rate,
+    )
+    tax_schedule: dict[int, float] = {}
+    if tax["enabled"]:
+        opening = tax["depreciation_basis_rs"]
+        for yr in range(1, horizon_years + 1):
+            dep = opening * tax["depreciation_rate"]
+            tax_schedule[yr] = dep * tax["tax_rate"]
+            opening -= dep
+
     rows: list[dict] = []
     cumulative = 0.0
     payback_month = None
@@ -758,11 +990,85 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
     if cumulative_discounted >= 0 and net_cost == 0:
         payback_month_discounted = 0
 
+    loan_principal = financing["loan_principal_rs"]
+    loan_balance = loan_principal
+    loan_monthly_rate = financing["loan_interest_rate"] / 12.0
+    loan_tenure_months = financing["loan_tenure_months"]
+    monthly_emi = financing["monthly_emi_rs"]
+    loan_months_paid = 0
+    total_interest = 0.0
+    total_emi_paid = 0.0
+    upfront_equity = financing["upfront_equity_rs"]
+    equity_cumulative = 0.0
+    cumulative_equity_discounted = -upfront_equity
+    payback_month_equity = None
+    payback_month_equity_discounted = None
+    if upfront_equity <= 1e-9:
+        payback_month_equity = 0
+        payback_month_equity_discounted = 0
+
     export_rate = export_info["effective_rate_rs_per_kwh"]
     mode = settlement["mode"]
     treatment = settlement["surplus_treatment"]
     settlement_month = settlement["settlement_month"]
+    bank_cap = settlement["bank_cap_kwh"]
+    expiry_months = settlement["carry_forward_expiry_months"]
+    credit_cap = settlement["annual_credited_export_cap_kwh"]
+    credit_cap_used = 0.0
+    # Annual bank is tracked as FIFO lots: [kwh, expires_after_month_idx].
+    bank_lots: list[list[float]] = []
     bank_kwh = 0.0
+
+    def _expire_lots(month_idx: int) -> float:
+        nonlocal bank_kwh, bank_lots
+        expired = 0.0
+        kept = []
+        for qty, expires_at in bank_lots:
+            if expires_at is not None and month_idx > expires_at:
+                expired += qty
+            else:
+                kept.append([qty, expires_at])
+        bank_lots = kept
+        bank_kwh -= expired
+        return expired
+
+    def _draw_bank(units: float) -> float:
+        nonlocal bank_kwh, bank_lots
+        remaining = units
+        drawn = 0.0
+        new_lots = []
+        for qty, expires_at in bank_lots:
+            if remaining <= 1e-12:
+                new_lots.append([qty, expires_at])
+                continue
+            take = min(qty, remaining)
+            remaining -= take
+            drawn += take
+            if qty - take > 1e-9:
+                new_lots.append([qty - take, expires_at])
+        bank_lots = new_lots
+        bank_kwh -= drawn
+        return drawn
+
+    def _enforce_bank_cap(month_idx: int) -> float:
+        nonlocal bank_kwh, bank_lots
+        removed = 0.0
+        if bank_cap is not None and bank_kwh > bank_cap + 1e-9:
+            excess = bank_kwh - bank_cap
+            # Remove oldest lots first (FIFO) so bank balance never exceeds the cap.
+            new_lots = []
+            for qty, expires_at in bank_lots:
+                if excess <= 1e-12:
+                    new_lots.append([qty, expires_at])
+                    continue
+                take = min(qty, excess)
+                excess -= take
+                removed += take
+                if qty - take > 1e-9:
+                    new_lots.append([qty - take, expires_at])
+            bank_lots = new_lots
+            bank_kwh -= removed
+        return removed
 
     for yr in range(1, horizon_years + 1):
         mult = (1.0 + tariff_escalation) ** (yr - 1)
@@ -778,6 +1084,8 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             retail_offset = 0.0
             credited_export = 0.0
             lapsed = 0.0
+            if mode == "annual_net_metering":
+                lapsed += _expire_lots(month_idx)
 
             if mode == "monthly_net_billing":
                 self_kwh = 0.0
@@ -789,7 +1097,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             else:
                 self_kwh = gen * sc_ratio.get(mo, 0.0)
                 export_kwh = gen - self_kwh
-                bill_without = energy_charge(usage_m, tariff, mult, load_shape=load_shape)
+                bill_without = energy_charge(usage_m, tariff, mult, load_shape=load_shape, month=mo)
                 residual = max(usage_m - self_kwh, 0.0)
 
                 if mode == "hourly_net_metering":
@@ -797,7 +1105,8 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                     charged_units = residual
                     grid_savings = max(
                         0.0,
-                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                        bill_without - energy_charge(charged_units, tariff, mult,
+                                                     load_shape=load_shape, month=mo),
                     )
                     export_credit = credited_export * export_rate * mult
                 elif mode == "monthly_net_metering":
@@ -806,32 +1115,67 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                     charged_units = residual - retail_offset
                     grid_savings = max(
                         0.0,
-                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                        bill_without - energy_charge(charged_units, tariff, mult,
+                                                     load_shape=load_shape, month=mo),
                     )
                     export_credit = credited_export * export_rate * mult
                 else:  # annual_net_metering
+                    bank_lots.append([export_kwh, month_idx + expiry_months if expiry_months else None])
                     bank_kwh += export_kwh
-                    draw = min(residual, bank_kwh)
-                    bank_kwh -= draw
+                    draw = _draw_bank(min(residual, bank_kwh))
                     retail_offset = draw
                     charged_units = residual - draw
                     grid_savings = max(
                         0.0,
-                        bill_without - energy_charge(charged_units, tariff, mult, load_shape=load_shape),
+                        bill_without - energy_charge(charged_units, tariff, mult,
+                                                     load_shape=load_shape, month=mo),
                     )
                     export_credit = 0.0
                     if settlement_month is not None and mo == settlement_month:
                         if treatment == "export_rate":
-                            credited_export = bank_kwh
+                            fresh = bank_kwh
+                            if credit_cap is not None:
+                                available = max(0.0, credit_cap - credit_cap_used)
+                                credited_export = min(fresh, available)
+                                lapsed += fresh - credited_export
+                                credit_cap_used += credited_export
+                            else:
+                                credited_export = fresh
                             export_credit = credited_export * export_rate * mult
+                            bank_lots = []
                             bank_kwh = 0.0
                         elif treatment == "lapse":
-                            lapsed = bank_kwh
+                            lapsed += bank_kwh
+                            bank_lots = []
                             bank_kwh = 0.0
                         # carry_forward: bank persists across settlement months / years
+                        credit_cap_used = 0.0
+                    lapsed += _enforce_bank_cap(month_idx)
 
             repl_this = replacement if mo == 1 else 0.0
-            net_monthly = grid_savings + export_credit - om_month - repl_this
+            tax_shield = tax_schedule.get(yr, 0.0) if (tax["enabled"] and mo == 12) else 0.0
+            net_monthly = grid_savings + export_credit + tax_shield - om_month - repl_this
+
+            # Loan amortisation: monthly reducing-balance EMI for the tenure.
+            interest = 0.0
+            principal_paid = 0.0
+            emi_paid = 0.0
+            if loan_balance > 1e-9 and loan_months_paid < loan_tenure_months:
+                interest = loan_balance * loan_monthly_rate
+                if loan_monthly_rate == 0.0:
+                    principal_paid = loan_balance if loan_months_paid == loan_tenure_months - 1 \
+                        else min(loan_balance, monthly_emi)
+                else:
+                    principal_paid = monthly_emi - interest
+                    if loan_months_paid == loan_tenure_months - 1 or principal_paid > loan_balance:
+                        principal_paid = loan_balance
+                principal_paid = max(0.0, principal_paid)
+                emi_paid = principal_paid + interest
+                loan_balance = max(0.0, loan_balance - principal_paid)
+                loan_months_paid += 1
+                total_interest += interest
+                total_emi_paid += emi_paid
+            net_after_financing = net_monthly - emi_paid
 
             cumulative += net_monthly
             cumulative_discounted += net_monthly / ((1.0 + monthly_disc_rate) ** month_idx)
@@ -839,6 +1183,13 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 payback_month = month_idx
             if payback_month_discounted is None and cumulative_discounted >= 0 and month_idx > 0:
                 payback_month_discounted = month_idx
+
+            equity_cumulative += net_after_financing
+            cumulative_equity_discounted += net_after_financing / ((1.0 + monthly_disc_rate) ** month_idx)
+            if payback_month_equity is None and equity_cumulative >= upfront_equity:
+                payback_month_equity = month_idx
+            if payback_month_equity_discounted is None and cumulative_equity_discounted >= 0 and month_idx > 0:
+                payback_month_equity_discounted = month_idx
 
             rows.append({
                 "month_idx": month_idx,
@@ -855,16 +1206,59 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
                 "export_rate_rs_per_kwh": round(export_rate * mult, 4),
                 "grid_savings_rs": round(grid_savings, 2),
                 "export_credit_rs": round(export_credit, 2),
+                "tax_shield_rs": round(tax_shield, 2),
                 "om_cost_rs": round(om_month, 2),
                 "replacement_cost_rs": round(repl_this, 2),
                 "net_monthly_rs": round(net_monthly, 2),
                 "cumulative_rs": round(cumulative, 2),
+                "emi_rs": round(emi_paid, 2),
+                "principal_rs": round(principal_paid, 2),
+                "interest_rs": round(interest, 2),
+                "net_monthly_after_financing_rs": round(net_after_financing, 2),
+                "equity_cumulative_rs": round(equity_cumulative, 2),
             })
 
     cashflows = [-net_cost] + [r["net_monthly_rs"] for r in rows]
     irr_monthly = _compute_irr(cashflows)
     irr_annual = ((1.0 + irr_monthly) ** 12 - 1.0) if irr_monthly is not None else None
     npv = _npv(monthly_disc_rate, cashflows)
+
+    equity_cashflows = [-upfront_equity] + [r["net_monthly_after_financing_rs"] for r in rows]
+    equity_irr_monthly = _compute_irr(equity_cashflows)
+    equity_irr_annual = ((1.0 + equity_irr_monthly) ** 12 - 1.0) if equity_irr_monthly is not None else None
+    equity_npv = _npv(monthly_disc_rate, equity_cashflows)
+    equity_net_profit = equity_cumulative - upfront_equity
+    financing.update({
+        "total_interest_rs": round(total_interest, 2),
+        "total_payment_rs": round(total_emi_paid, 2),
+        "loan_outstanding_at_horizon_rs": round(loan_balance, 2),
+        "equity_result": {
+            "payback_month": payback_month_equity,
+            "payback_years": round(payback_month_equity / 12.0, 2)
+                            if payback_month_equity is not None else None,
+            "payback_readable": format_payback(payback_month_equity),
+            "payback_discounted_years": round(payback_month_equity_discounted / 12.0, 2)
+                                        if payback_month_equity_discounted is not None else None,
+            "net_profit_horizon_rs": round(equity_net_profit, 0),
+            "npv_rs": round(equity_npv, 0),
+            "irr_annual_pct": round(equity_irr_annual * 100.0, 2)
+                              if equity_irr_annual is not None else None,
+        },
+        "note": (
+            "Project-level result remains unlevered (net investment at t=0). The equity_result "
+            "discounts the upfront equity outflow and monthly savings net of EMI at the same discount rate. "
+            "Interest rate and tenure are user assumptions, not sourced market quotes."
+        ),
+    })
+    total_tax_shield = sum(tax_schedule.values())
+    tax.update({
+        "total_tax_shield_rs": round(total_tax_shield, 2),
+        "note": tax.get("note") or (
+            "Optional business-owner accelerated-depreciation tax shield on a written-down-value schedule; "
+            "disabled by default. Residential self-use systems generally cannot claim business depreciation. "
+            "Tax rate, depreciation rate and cost basis are user/config assumptions; verify with a tax adviser."
+        ),
+    })
 
     total_kwh = sum(r["kwh_generated"] for r in rows)
     total_self = sum(r["self_consumed_kwh"] for r in rows)
@@ -918,7 +1312,7 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         "fac_rs_per_kwh": tariff.get("fac_rs_per_kwh", 0.0),
         "duty_pct": tariff.get("duty_pct", 0.0),
         "free_units_kwh": tariff.get("free_units_kwh", 0.0),
-        "tou": tariff.get("tou") if isinstance(tariff.get("tou"), dict) and tariff["tou"].get("enabled") else None,
+        "tou": tou_resolved,
         "settlement": settlement,
         "net_metering_note": export_note,
         "export_credit": export_info,
@@ -947,6 +1341,12 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             "om_escalation": om_escalation,
             "inverter_replacement_year": inverter_replacement_year,
             "inverter_replacement_cost_rs": round(inverter_replacement_cost_rs, 2),
+            "loan_fraction": financing["loan_fraction"],
+            "loan_interest_rate": financing["loan_interest_rate"],
+            "loan_tenure_years": financing["loan_tenure_years"],
+            "tax_enabled": tax["enabled"],
+            "tax_rate": tax["tax_rate"],
+            "depreciation_rate": tax["depreciation_rate"],
         },
         "subsidy": {
             "pm_surya_ghar_rs": pm_subsidy,
@@ -970,10 +1370,13 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
             "retail_offset_kwh": round(total_retail_offset, 1),
             "credited_export_kwh": round(total_credited_export, 1),
             "lapsed_kwh": round(total_lapsed, 1),
+            "tax_shield_total_rs": round(total_tax_shield, 2),
             "co2_saved_tonnes": round(total_kwh * CO2_KG_PER_KWH / 1000.0, 2),
             "specific_yield_kwh_per_kwp": round(specific_yield, 1),
             "tariff_basis": tariff_basis,
         },
+        "financing": financing,
+        "tax": tax,
         "warnings": [],
         "monthly_cashflow": rows,
     }
@@ -990,6 +1393,12 @@ def project_system(*, config: dict, city: str, system_kwp: float, install_cost_r
         monthly_usage_profile_kwh=usage_profile, load_shape_hourly=load_shape,
         state_subsidy_rs=state_subsidy if state_subsidy_overridden else _UNSET,
         export_rate_rs_per_kwh=export_info["rate_rs_per_kwh"],
+        loan_fraction=financing["loan_fraction"],
+        loan_interest_rate=financing["loan_interest_rate"],
+        loan_tenure_years=financing["loan_tenure_years"],
+        tax_enabled=tax["enabled"],
+        tax_rate=tax["tax_rate"],
+        depreciation_rate=tax["depreciation_rate"],
         yearly_hourly_profiles=None,
         include_sensitivity=False,
         include_historical_distribution=False,
@@ -1196,6 +1605,10 @@ def comparison_row(projection: dict) -> dict:
     sub = projection["subsidy"]
     site = inp["site"]
     dist = (projection.get("yield_distribution") or {}).get("percentiles", {})
+    financing = projection.get("financing") or {}
+    equity = financing.get("equity_result") or {}
+    tax = projection.get("tax") or {}
+    settlement = res.get("tariff_basis", {}).get("settlement", {})
     row = {
         "label": f"{site.get('name', inp['city'].title())} {inp['system_kwp']:g} kWp",
         "city": inp["city"],
@@ -1204,12 +1617,21 @@ def comparison_row(projection: dict) -> dict:
         "install_cost_rs": inp["install_cost_rs"],
         "monthly_usage_kwh": inp["monthly_usage_kwh"],
         "settlement_mode": inp.get("settlement_mode"),
-        "settlement_surplus_treatment": (
-            res.get("tariff_basis", {}).get("settlement", {}).get("surplus_treatment")
-        ),
+        "settlement_surplus_treatment": settlement.get("surplus_treatment"),
+        "bank_cap_kwh": settlement.get("bank_cap_kwh"),
+        "carry_forward_expiry_months": settlement.get("carry_forward_expiry_months"),
+        "annual_credited_export_cap_kwh": settlement.get("annual_credited_export_cap_kwh"),
         "export_rate_rs_per_kwh": inp["export_rate_rs_per_kwh"],
         "total_subsidy_rs": sub["total_subsidy_rs"],
         "net_investment_rs": sub["net_investment_rs"],
+        "loan_principal_rs": financing.get("loan_principal_rs", 0.0),
+        "monthly_emi_rs": financing.get("monthly_emi_rs", 0.0),
+        "upfront_equity_rs": financing.get("upfront_equity_rs", sub["net_investment_rs"]),
+        "equity_payback_month": equity.get("payback_month"),
+        "equity_npv_rs": equity.get("npv_rs"),
+        "equity_irr_annual_pct": equity.get("irr_annual_pct"),
+        "equity_net_profit_horizon_rs": equity.get("net_profit_horizon_rs"),
+        "tax_shield_total_rs": tax.get("total_tax_shield_rs", res.get("tax_shield_total_rs", 0.0)),
         "payback_month": res["payback_month"],
         "payback_readable": res["payback_readable"],
         "payback_discounted_years": res["payback_discounted_years"],

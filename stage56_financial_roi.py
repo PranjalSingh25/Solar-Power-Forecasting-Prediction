@@ -64,6 +64,8 @@ _OPTIONAL_FIELDS = (
     "inverter_replacement_year", "inverter_replacement_cost_rs",
     "export_rate_rs_per_kwh", "state_subsidy_rs", "load_profile",
     "monthly_usage_profile_kwh",
+    "loan_fraction", "loan_interest_rate", "loan_tenure_years",
+    "tax_enabled", "tax_rate", "depreciation_rate",
 )
 
 
@@ -88,6 +90,12 @@ class SystemSpec:
     state_subsidy_rs: float | None = None
     load_profile: str | None = None
     monthly_usage_profile_kwh: list[float] | None = None
+    loan_fraction: float | None = None
+    loan_interest_rate: float | None = None
+    loan_tenure_years: int | None = None
+    tax_enabled: bool | None = None
+    tax_rate: float | None = None
+    depreciation_rate: float | None = None
     exact_sizing: bool = False
     auto_exact_sizing: bool = False
 
@@ -326,6 +334,24 @@ def print_summary(result: dict) -> None:
     print(f"  State subsidy:         Rs {sub['state_subsidy_rs']:,.0f} "
           f"(confidence: {subsidy_basis.get('confidence', 'unverified')})")
     print(f"  Net investment:        Rs {sub['net_investment_rs']:,.0f}")
+    financing = result.get("financing") or {}
+    tax = result.get("tax") or {}
+    if financing.get("enabled"):
+        print(f"  Loan/EMI:              Rs {financing['loan_principal_rs']:,.0f} at "
+              f"{financing['loan_interest_rate'] * 100:.1f}% for {financing['loan_tenure_years']} yr | "
+              f"EMI Rs {financing['monthly_emi_rs']:,.0f}/month | upfront equity "
+              f"Rs {financing['upfront_equity_rs']:,.0f}")
+        eq = financing.get("equity_result") or {}
+        print(f"  Equity payback/NPV:    {eq.get('payback_readable', 'n/a')} | "
+              f"NPV Rs {eq.get('npv_rs', 0):,.0f} | IRR "
+              f"{eq.get('irr_annual_pct') if eq.get('irr_annual_pct') is not None else 'n/a'}%")
+    else:
+        print("  Loan/EMI:              not modelled (loan_fraction 0)")
+    if tax.get("enabled"):
+        print(f"  Tax shield:            Rs {tax.get('total_tax_shield_rs', 0):,.0f} over horizon "
+              f"({tax.get('depreciation_rate', 0) * 100:.0f}% WDV x {tax.get('tax_rate', 0) * 100:.0f}% tax)")
+    else:
+        print("  Tax shield:            not modelled (disabled; residential self-use generally ineligible)")
     print(f"  Monthly usage:         {inp['monthly_usage_kwh']:,.0f} kWh "
           f"(annual {inp['annual_usage_kwh']:,.0f} kWh; load profile {inp['load_profile']})")
     print(f"  Export credit:         Rs {inp['export_rate_rs_per_kwh']:.2f}/kWh effective "
@@ -333,6 +359,11 @@ def print_summary(result: dict) -> None:
     print(f"  Settlement:            {settlement.get('mode', inp.get('settlement_mode', 'n/a'))} "
           f"(surplus: {settlement.get('surplus_treatment', 'n/a')}, confidence: "
           f"{settlement.get('confidence', 'unverified')})")
+    if any(settlement.get(k) is not None for k in
+           ("bank_cap_kwh", "carry_forward_expiry_months", "annual_credited_export_cap_kwh")):
+        print(f"  Settlement caps:       bank cap {settlement.get('bank_cap_kwh')} kWh | "
+              f"expiry {settlement.get('carry_forward_expiry_months')} months | "
+              f"annual credit cap {settlement.get('annual_credited_export_cap_kwh')} kWh")
     print(f"  Tariff basis:          confidence {r['tariff_basis'].get('confidence', 'unverified')}, "
           f"ToU {'configured' if r['tariff_basis'].get('tou') else 'not applied'}")
     print(f"  Tariff escalation:     {inp['tariff_escalation'] * 100:.1f}%/yr | discount {inp['discount_rate'] * 100:.1f}%/yr")
@@ -426,6 +457,18 @@ def main(argv=None) -> int:
     parser.add_argument("--inverter-replacement-cost", type=float, default=None,
                         dest="inverter_replacement_cost")
     parser.add_argument("--no-inverter-replacement", action="store_true", dest="no_inverter_replacement")
+    parser.add_argument("--loan-fraction", type=float, default=None, dest="loan_fraction",
+                        help="fraction (0-1) of post-subsidy net investment financed by a loan; 0 disables financing")
+    parser.add_argument("--loan-interest-rate", type=float, default=None, dest="loan_interest_rate",
+                        help="annual loan interest rate fraction, e.g. 0.09")
+    parser.add_argument("--loan-tenure-years", type=int, default=None, dest="loan_tenure_years",
+                        help="loan tenure in years (1-30)")
+    parser.add_argument("--tax-enabled", action="store_true", default=None, dest="tax_enabled",
+                        help="enable optional accelerated-depreciation tax shield (business-owned systems)")
+    parser.add_argument("--tax-rate", type=float, default=None, dest="tax_rate",
+                        help="applicable income-tax rate fraction for the tax shield, e.g. 0.30")
+    parser.add_argument("--depreciation-rate", type=float, default=None, dest="depreciation_rate",
+                        help="annual WDV depreciation rate fraction, e.g. 0.40")
     parser.add_argument("--exact-sizing", action="store_true", dest="exact_sizing",
                         help="re-run pvlib for this kWp with auto-sized inverter (needs Stage 1 raw weather)")
     parser.add_argument("--auto-exact-sizing", action="store_true", dest="auto_exact_sizing",
@@ -488,6 +531,12 @@ def main(argv=None) -> int:
                 state_subsidy_rs=args.state_subsidy,
                 load_profile=args.load_profile,
                 monthly_usage_profile_kwh=args.monthly_profile,
+                loan_fraction=args.loan_fraction,
+                loan_interest_rate=args.loan_interest_rate,
+                loan_tenure_years=args.loan_tenure_years,
+                tax_enabled=args.tax_enabled,
+                tax_rate=args.tax_rate,
+                depreciation_rate=args.depreciation_rate,
                 exact_sizing=args.exact_sizing,
                 auto_exact_sizing=args.auto_exact_sizing,
             )
@@ -538,6 +587,12 @@ def main(argv=None) -> int:
         state_subsidy_rs=args.state_subsidy,
         load_profile=args.load_profile,
         monthly_usage_profile_kwh=args.monthly_profile,
+        loan_fraction=args.loan_fraction,
+        loan_interest_rate=args.loan_interest_rate,
+        loan_tenure_years=args.loan_tenure_years,
+        tax_enabled=args.tax_enabled,
+        tax_rate=args.tax_rate,
+        depreciation_rate=args.depreciation_rate,
         exact_sizing=args.exact_sizing,
         auto_exact_sizing=args.auto_exact_sizing,
     )

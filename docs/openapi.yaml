@@ -755,6 +755,20 @@ components:
             non-annual modes, which also require settlement_month to be null.
         description:
           type: string
+        bank_cap_kwh:
+          type: number
+          nullable: true
+          description: Optional annual-net-metering bank cap in kWh; excess lapses.
+        carry_forward_expiry_months:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 60
+          description: Optional FIFO expiry for banked surplus (annual net metering only).
+        annual_credited_export_cap_kwh:
+          type: number
+          nullable: true
+          description: Optional annual cap on credited export kWh (annual net metering, export_rate treatment).
         source:
           type: string
         source_url:
@@ -798,6 +812,15 @@ components:
                 type: integer
               delta_rs_per_kwh:
                 type: number
+              months:
+                type: array
+                items:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                description: Optional calendar-month filter for seasonal ToU slots.
+              label:
+                type: string
         source:
           type: string
         source_url:
@@ -1213,6 +1236,38 @@ components:
           minimum: 0
           maximum: 100000000
           description: Override inverter replacement cost in INR. Defaults to 8000 × system_kwp.
+        loan_fraction:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.0
+          description: Fraction (0-1) of the post-subsidy net investment financed by a loan; 0 disables financing.
+        loan_interest_rate:
+          type: number
+          minimum: 0
+          maximum: 0.40
+          default: 0.0
+          description: Annual loan interest rate fraction used for the reducing-balance monthly EMI; user assumption, not a sourced quote.
+        loan_tenure_years:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 5
+          description: Loan tenure in years. Must be an integer.
+        tax_enabled:
+          type: boolean
+          default: false
+          description: Enable the optional business-owner accelerated-depreciation tax shield; disabled by default (residential self-use systems generally cannot claim business depreciation).
+        tax_rate:
+          type: number
+          minimum: 0
+          maximum: 0.60
+          description: Applicable income-tax rate fraction for the optional tax shield.
+        depreciation_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Annual written-down-value depreciation rate fraction for the optional tax shield.
     RoiResponse:
       type: object
       required:
@@ -1229,6 +1284,10 @@ components:
           $ref: '#/components/schemas/Subsidy'
         result:
           $ref: '#/components/schemas/RoiResult'
+        financing:
+          $ref: '#/components/schemas/Financing'
+        tax:
+          $ref: '#/components/schemas/TaxTreatment'
         warnings:
           type: array
           items:
@@ -1378,6 +1437,24 @@ components:
         inverter_replacement_cost_rs:
           type: number
           example: 48000.0
+        loan_fraction:
+          type: number
+          example: 0.0
+        loan_interest_rate:
+          type: number
+          example: 0.0
+        loan_tenure_years:
+          type: integer
+          example: 5
+        tax_enabled:
+          type: boolean
+          example: false
+        tax_rate:
+          type: number
+          example: 0.0
+        depreciation_rate:
+          type: number
+          example: 0.0
     SiteSummary:
       type: object
       required:
@@ -1542,6 +1619,7 @@ components:
       - retail_offset_kwh
       - credited_export_kwh
       - lapsed_kwh
+      - tax_shield_total_rs
       - co2_saved_tonnes
       - specific_yield_kwh_per_kwp
       - tariff_basis
@@ -1599,7 +1677,11 @@ components:
           example: 51321.3
         lapsed_kwh:
           type: number
-          description: Surplus units lapsed under surplus_treatment=lapse.
+          description: Surplus units lapsed under surplus_treatment=lapse, expiry or caps.
+          example: 0.0
+        tax_shield_total_rs:
+          type: number
+          description: Total optional depreciation tax shield over the horizon; 0 when disabled.
           example: 0.0
         co2_saved_tonnes:
           type: number
@@ -1747,6 +1829,103 @@ components:
             nullable: true
         note:
           type: string
+    Financing:
+      type: object
+      required:
+      - enabled
+      - loan_fraction
+      - loan_interest_rate
+      - loan_tenure_years
+      - loan_tenure_months
+      - loan_principal_rs
+      - monthly_emi_rs
+      - total_interest_rs
+      - total_payment_rs
+      - loan_outstanding_at_horizon_rs
+      - upfront_equity_rs
+      - equity_result
+      properties:
+        enabled:
+          type: boolean
+        loan_fraction:
+          type: number
+        loan_interest_rate:
+          type: number
+        loan_tenure_years:
+          type: integer
+        loan_tenure_months:
+          type: integer
+        loan_principal_rs:
+          type: number
+        monthly_emi_rs:
+          type: number
+        total_interest_rs:
+          type: number
+        total_payment_rs:
+          type: number
+        loan_outstanding_at_horizon_rs:
+          type: number
+        upfront_equity_rs:
+          type: number
+        equity_result:
+          type: object
+          properties:
+            payback_month:
+              type: integer
+              nullable: true
+            payback_years:
+              type: number
+              nullable: true
+            payback_readable:
+              type: string
+            payback_discounted_years:
+              type: number
+              nullable: true
+            net_profit_horizon_rs:
+              type: number
+            npv_rs:
+              type: number
+            irr_annual_pct:
+              type: number
+              nullable: true
+        note:
+          type: string
+    TaxTreatment:
+      type: object
+      required:
+      - enabled
+      - tax_rate
+      - depreciation_rate
+      - depreciation_basis
+      - depreciation_basis_rs
+      - total_tax_shield_rs
+      properties:
+        enabled:
+          type: boolean
+        tax_rate:
+          type: number
+        depreciation_rate:
+          type: number
+        depreciation_basis:
+          type: string
+        depreciation_basis_rs:
+          type: number
+        total_tax_shield_rs:
+          type: number
+        source:
+          type: string
+          nullable: true
+        source_url:
+          type: string
+          nullable: true
+        verified_on:
+          type: string
+          nullable: true
+        confidence:
+          type: string
+        note:
+          type: string
+          nullable: true
     MonthlyCashflowRow:
       type: object
       required:
@@ -1764,10 +1943,16 @@ components:
       - export_rate_rs_per_kwh
       - grid_savings_rs
       - export_credit_rs
+      - tax_shield_rs
       - om_cost_rs
       - replacement_cost_rs
       - net_monthly_rs
       - cumulative_rs
+      - emi_rs
+      - principal_rs
+      - interest_rs
+      - net_monthly_after_financing_rs
+      - equity_cumulative_rs
       properties:
         month_idx:
           type: integer
@@ -1812,6 +1997,10 @@ components:
         export_credit_rs:
           type: number
           example: 1575.09
+        tax_shield_rs:
+          type: number
+          description: Optional depreciation tax shield recognised in month 12 of each year; 0 when disabled.
+          example: 0.0
         om_cost_rs:
           type: number
           example: 375.0
@@ -1823,6 +2012,24 @@ components:
           example: 1955.88
         cumulative_rs:
           type: number
+          example: 1955.88
+        emi_rs:
+          type: number
+          description: Loan EMI paid in that month (principal + interest); 0 when financing is disabled.
+          example: 0.0
+        principal_rs:
+          type: number
+          example: 0.0
+        interest_rs:
+          type: number
+          example: 0.0
+        net_monthly_after_financing_rs:
+          type: number
+          description: Project net cash flow minus EMI in that month.
+          example: 1955.88
+        equity_cumulative_rs:
+          type: number
+          description: Cumulative cash flow net of EMI from project start (before initial equity outflow).
           example: 1955.88
         export_rate_rs_per_kwh:
           type: number

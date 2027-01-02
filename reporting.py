@@ -16,7 +16,9 @@ MONTHLY_COLUMNS = [
     "month_idx", "year", "month", "kwh_generated", "self_consumed_kwh", "exported_kwh",
     "retail_offset_kwh", "credited_export_kwh", "lapsed_kwh", "bank_close_kwh",
     "tariff_multiplier", "export_rate_rs_per_kwh", "grid_savings_rs", "export_credit_rs",
-    "om_cost_rs", "replacement_cost_rs", "net_monthly_rs", "cumulative_rs",
+    "tax_shield_rs", "om_cost_rs", "replacement_cost_rs", "net_monthly_rs", "cumulative_rs",
+    "emi_rs", "principal_rs", "interest_rs", "net_monthly_after_financing_rs",
+    "equity_cumulative_rs",
 ]
 
 
@@ -34,10 +36,16 @@ def annual_summary(projection: dict) -> list[dict]:
             "lapsed_kwh": 0.0,
             "grid_savings_rs": 0.0,
             "export_credit_rs": 0.0,
+            "tax_shield_rs": 0.0,
             "om_cost_rs": 0.0,
             "replacement_cost_rs": 0.0,
             "net_rs": 0.0,
             "cumulative_rs": 0.0,
+            "emi_rs": 0.0,
+            "principal_rs": 0.0,
+            "interest_rs": 0.0,
+            "net_after_financing_rs": 0.0,
+            "equity_cumulative_rs": 0.0,
         })
         y["kwh_generated"] += row["kwh_generated"]
         y["self_consumed_kwh"] += row["self_consumed_kwh"]
@@ -47,16 +55,24 @@ def annual_summary(projection: dict) -> list[dict]:
         y["lapsed_kwh"] += row.get("lapsed_kwh", 0.0)
         y["grid_savings_rs"] += row["grid_savings_rs"]
         y["export_credit_rs"] += row["export_credit_rs"]
+        y["tax_shield_rs"] += row.get("tax_shield_rs", 0.0)
         y["om_cost_rs"] += row["om_cost_rs"]
         y["replacement_cost_rs"] += row["replacement_cost_rs"]
         y["net_rs"] += row["net_monthly_rs"]
         y["cumulative_rs"] = row["cumulative_rs"]
+        y["emi_rs"] += row.get("emi_rs", 0.0)
+        y["principal_rs"] += row.get("principal_rs", 0.0)
+        y["interest_rs"] += row.get("interest_rs", 0.0)
+        y["net_after_financing_rs"] += row.get("net_monthly_after_financing_rs", row["net_monthly_rs"])
+        y["equity_cumulative_rs"] = row.get("equity_cumulative_rs", row["cumulative_rs"])
     rows = []
     for year in sorted(years):
         y = years[year]
         for key in ("kwh_generated", "self_consumed_kwh", "exported_kwh", "retail_offset_kwh",
                     "credited_export_kwh", "lapsed_kwh", "grid_savings_rs",
-                    "export_credit_rs", "om_cost_rs", "replacement_cost_rs", "net_rs", "cumulative_rs"):
+                    "export_credit_rs", "tax_shield_rs", "om_cost_rs", "replacement_cost_rs",
+                    "net_rs", "cumulative_rs", "emi_rs", "principal_rs", "interest_rs",
+                    "net_after_financing_rs", "equity_cumulative_rs"):
             y[key] = round(y[key], 2)
         rows.append(y)
     return rows
@@ -122,6 +138,9 @@ def projection_xlsx(projection: dict) -> bytes:
     settlement = res["tariff_basis"].get("settlement", {})
     tou = res["tariff_basis"].get("tou")
     subsidy_basis = sub.get("state_subsidy_basis") or {}
+    financing = projection.get("financing") or {}
+    equity = financing.get("equity_result") or {}
+    tax = projection.get("tax") or {}
     dist = (projection.get("yield_distribution") or {}).get("percentiles", {})
     npv_dist = dist.get("npv_rs", {})
 
@@ -140,11 +159,39 @@ def projection_xlsx(projection: dict) -> bytes:
         ("State subsidy confidence", subsidy_basis.get("confidence") or ""),
         ("Total subsidy (Rs)", sub["total_subsidy_rs"]),
         ("Net investment (Rs)", sub["net_investment_rs"]),
+        ("Financing enabled", bool(financing.get("enabled"))),
+        ("Loan fraction", financing.get("loan_fraction", 0.0)),
+        ("Loan principal (Rs)", financing.get("loan_principal_rs", 0.0)),
+        ("Loan interest rate", financing.get("loan_interest_rate", 0.0)),
+        ("Loan tenure (years)", financing.get("loan_tenure_years")),
+        ("Monthly EMI (Rs)", financing.get("monthly_emi_rs", 0.0)),
+        ("Total interest (Rs)", financing.get("total_interest_rs", 0.0)),
+        ("Total loan payment (Rs)", financing.get("total_payment_rs", 0.0)),
+        ("Loan outstanding at horizon (Rs)", financing.get("loan_outstanding_at_horizon_rs", 0.0)),
+        ("Upfront equity (Rs)", financing.get("upfront_equity_rs", sub["net_investment_rs"])),
+        ("Equity payback", equity.get("payback_readable", "")),
+        ("Equity payback month", equity.get("payback_month")),
+        ("Equity NPV (Rs)", equity.get("npv_rs")),
+        ("Equity IRR (%)", equity.get("irr_annual_pct")),
+        ("Equity net profit over horizon (Rs)", equity.get("net_profit_horizon_rs")),
+        ("Tax shield enabled", bool(tax.get("enabled"))),
+        ("Tax rate", tax.get("tax_rate", 0.0)),
+        ("Depreciation rate (WDV)", tax.get("depreciation_rate", 0.0)),
+        ("Depreciation basis", tax.get("depreciation_basis", "")),
+        ("Depreciation basis amount (Rs)", tax.get("depreciation_basis_rs", 0.0)),
+        ("Total tax shield (Rs)", tax.get("total_tax_shield_rs", 0.0)),
+        ("Tax source", tax.get("source") or ""),
+        ("Tax source URL", tax.get("source_url") or ""),
+        ("Tax verified on", tax.get("verified_on") or ""),
+        ("Tax confidence", tax.get("confidence") or ""),
         ("Monthly usage baseline (kWh)", inp["monthly_usage_kwh"]),
         ("Annual usage profile (kWh)", inp["annual_usage_kwh"]),
         ("Load profile", inp["load_profile"]),
         ("Settlement mode", settlement.get("mode") or inp.get("settlement_mode") or ""),
         ("Settlement surplus treatment", settlement.get("surplus_treatment") or ""),
+        ("Settlement bank cap (kWh)", settlement.get("bank_cap_kwh")),
+        ("Settlement carry-forward expiry (months)", settlement.get("carry_forward_expiry_months")),
+        ("Settlement annual credited export cap (kWh)", settlement.get("annual_credited_export_cap_kwh")),
         ("Settlement source", settlement.get("source") or ""),
         ("Settlement source URL", settlement.get("source_url") or ""),
         ("Settlement verified on", settlement.get("verified_on") or ""),
@@ -180,6 +227,7 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Retail-offset exports (kWh)", res.get("retail_offset_kwh")),
         ("Credited exports (kWh)", res.get("credited_export_kwh")),
         ("Lapsed surplus (kWh)", res.get("lapsed_kwh")),
+        ("Tax shield total (Rs)", res.get("tax_shield_total_rs", 0.0)),
         ("Specific yield (kWh/kWp/yr)", res["specific_yield_kwh_per_kwp"]),
         ("CO2 avoided (tonnes)", res["co2_saved_tonnes"]),
         ("Tariff basis effective from", res["tariff_basis"].get("effective_from") or ""),
@@ -192,6 +240,8 @@ def projection_xlsx(projection: dict) -> bytes:
         ("Free units (kWh/month)", res["tariff_basis"].get("free_units_kwh", 0.0)),
         ("ToU schedule", (tou or {}).get("note") or (tou or {}).get("source")
          or ("Not applied (no sourced schedule for this site)" if not tou else "")),
+        ("ToU source URL", (tou or {}).get("source_url") or ""),
+        ("ToU confidence", (tou or {}).get("confidence") or ""),
         ("Export note", res["tariff_basis"].get("net_metering_note") or ""),
         ("Warnings", " | ".join(w.get("message", "") for w in projection.get("warnings", []))),
         ("Disclaimer", "Indicative estimate only. Verify tariffs, export rules and site conditions before investing."),
@@ -209,11 +259,15 @@ def projection_xlsx(projection: dict) -> bytes:
         ws,
         ["Year", "Generation kWh", "Self-used kWh", "Exported kWh", "Retail-offset kWh",
          "Credited export kWh", "Lapsed kWh", "Bill savings Rs", "Export credit Rs",
-         "O&M Rs", "Replacement Rs", "Net Rs", "Cumulative Rs"],
+         "Tax shield Rs", "O&M Rs", "Replacement Rs", "Net Rs", "Cumulative Rs",
+         "EMI Rs", "Principal Rs", "Interest Rs", "Net after financing Rs",
+         "Equity cumulative Rs"],
         [[r["year"], r["kwh_generated"], r["self_consumed_kwh"], r["exported_kwh"],
           r["retail_offset_kwh"], r["credited_export_kwh"], r["lapsed_kwh"],
-          r["grid_savings_rs"], r["export_credit_rs"], r["om_cost_rs"],
-          r["replacement_cost_rs"], r["net_rs"], r["cumulative_rs"]] for r in annual],
+          r["grid_savings_rs"], r["export_credit_rs"], r["tax_shield_rs"], r["om_cost_rs"],
+          r["replacement_cost_rs"], r["net_rs"], r["cumulative_rs"], r["emi_rs"],
+          r["principal_rs"], r["interest_rs"], r["net_after_financing_rs"],
+          r["equity_cumulative_rs"]] for r in annual],
     )
 
     ws = wb.create_sheet("Monthly")

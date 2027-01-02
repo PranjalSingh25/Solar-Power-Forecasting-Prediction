@@ -63,7 +63,8 @@ def test_openapi_refs_resolve_and_new_schemas_exist():
     walk(spec)
     for name in ("CompareRequest", "CompareExportRequest", "CompareResponse", "ComparisonRow",
                  "Sensitivity", "ExportScenario", "TornadoRow", "ExportCreditBasis",
-                 "SettlementBasis", "TouConfig", "YieldDistribution", "Warning"):
+                 "SettlementBasis", "TouConfig", "YieldDistribution", "Warning",
+                 "Financing", "TaxTreatment"):
         assert name in schemas, name
     assert spec["info"]["version"] == "2.1.0"
 
@@ -114,6 +115,8 @@ def test_stage56_help_lists_documented_finance_options():
                  "--degradation-rate", "--annual-om", "--om-escalation",
                  "--inverter-replacement-year", "--inverter-replacement-cost",
                  "--no-inverter-replacement", "--exact-sizing", "--auto-exact-sizing",
+                 "--loan-fraction", "--loan-interest-rate", "--loan-tenure-years",
+                 "--tax-enabled", "--tax-rate", "--depreciation-rate",
                  "--all-cities", "--all-cities-csv", "--all-cities-xlsx",
                  "--export-csv", "--export-xlsx", "--no-plot"):
         assert flag in text, f"stage56 --help is missing {flag}"

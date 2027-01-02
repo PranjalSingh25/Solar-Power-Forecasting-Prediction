@@ -17,6 +17,8 @@ import pytest
 from solar_common import (
     _compute_irr,
     _npv,
+    _resolve_tou,
+    _tou_weighted_delta,
     blended_tariff,
     city_key,
     energy_charge,
@@ -908,6 +910,252 @@ class TestSettlementAndProvenance:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Financing, tax, settlement caps/expiry and ToU framework
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestFinancingTaxAndPolicyFramework:
+    def test_financing_disabled_by_default_preserves_unlevered_result(self, config, delhi_profile):
+        out = _run(config, delhi_profile)
+        fin = out["financing"]
+        assert fin["enabled"] is False
+        assert fin["loan_principal_rs"] == 0.0
+        assert fin["monthly_emi_rs"] == 0.0
+        assert fin["total_interest_rs"] == 0.0
+        assert fin["upfront_equity_rs"] == out["subsidy"]["net_investment_rs"]
+        assert fin["equity_result"]["payback_month"] == out["result"]["payback_month"]
+        assert fin["equity_result"]["npv_rs"] == out["result"]["npv_rs"]
+        assert fin["equity_result"]["irr_annual_pct"] == out["result"]["irr_annual_pct"]
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert (rows["emi_rs"] == 0).all()
+        assert (rows["principal_rs"] == 0).all()
+        assert (rows["interest_rs"] == 0).all()
+        assert np.allclose(rows["net_monthly_after_financing_rs"], rows["net_monthly_rs"])
+        assert np.allclose(rows["equity_cumulative_rs"], rows["cumulative_rs"])
+
+    def test_emi_amortisation_matches_reducing_balance_formula(self, config, delhi_profile):
+        base = _run(config, delhi_profile)
+        out = _run(config, delhi_profile, loan_fraction=0.8,
+                   loan_interest_rate=0.09, loan_tenure_years=5)
+        fin = out["financing"]
+        net = out["subsidy"]["net_investment_rs"]
+        principal = net * 0.8
+        r = 0.09 / 12.0
+        n = 60
+        expected_emi = principal * r * (1 + r) ** n / ((1 + r) ** n - 1)
+        assert fin["enabled"] is True
+        assert fin["loan_principal_rs"] == pytest.approx(principal, abs=0.02)
+        assert fin["monthly_emi_rs"] == pytest.approx(expected_emi, abs=0.02)
+        assert fin["upfront_equity_rs"] == pytest.approx(net - principal, abs=0.02)
+        assert fin["loan_tenure_months"] == n
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert rows["principal_rs"].sum() == pytest.approx(principal, abs=1.0)
+        assert rows["interest_rs"].sum() == pytest.approx(fin["total_interest_rs"], abs=2.0)
+        assert rows["emi_rs"].sum() == pytest.approx(fin["total_payment_rs"], abs=2.0)
+        assert fin["total_payment_rs"] == pytest.approx(principal + fin["total_interest_rs"], abs=3.0)
+        assert fin["loan_outstanding_at_horizon_rs"] == 0.0
+        assert (rows.iloc[:60]["emi_rs"] > 0).all()
+        assert (rows.iloc[60:]["emi_rs"] == 0).all()
+        assert (rows["interest_rs"].iloc[:59] > 0).all()
+        # Project-level (unlevered) result is unchanged by financing.
+        assert out["result"]["npv_rs"] == base["result"]["npv_rs"]
+        assert out["result"]["payback_month"] == base["result"]["payback_month"]
+        base_rows = pd.DataFrame(base["monthly_cashflow"])
+        assert np.allclose(rows["net_monthly_rs"], base_rows["net_monthly_rs"], atol=0.02)
+        assert np.allclose(rows["net_monthly_after_financing_rs"],
+                           rows["net_monthly_rs"] - rows["emi_rs"], atol=0.02)
+        expected_eq_cum = np.cumsum(rows["net_monthly_after_financing_rs"])
+        assert np.allclose(rows["equity_cumulative_rs"], expected_eq_cum, atol=0.5)
+        eq = fin["equity_result"]
+        assert eq["payback_month"] is not None
+        assert eq["npv_rs"] != base["result"]["npv_rs"]
+        assert eq["net_profit_horizon_rs"] == pytest.approx(
+            expected_eq_cum.iloc[-1] - fin["upfront_equity_rs"], abs=2.0)
+        # Loan can outlive a short horizon.
+        short = _run(config, delhi_profile, horizon_years=2, loan_fraction=0.5,
+                     loan_interest_rate=0.08, loan_tenure_years=5)
+        assert short["financing"]["loan_outstanding_at_horizon_rs"] > 0
+        assert (pd.DataFrame(short["monthly_cashflow"])["emi_rs"] > 0).all()
+
+    def test_zero_interest_loan_splits_principal_evenly(self, config, delhi_profile):
+        out = _run(config, delhi_profile, loan_fraction=0.5, loan_interest_rate=0.0,
+                   loan_tenure_years=4)
+        fin = out["financing"]
+        assert fin["total_interest_rs"] == 0.0
+        assert fin["monthly_emi_rs"] == pytest.approx(fin["loan_principal_rs"] / 48.0, abs=0.02)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert (rows["interest_rs"] == 0).all()
+        assert rows["principal_rs"].sum() == pytest.approx(fin["loan_principal_rs"], abs=0.5)
+
+    def test_financing_input_validation(self, config, delhi_profile):
+        with pytest.raises(ValueError, match="loan_fraction"):
+            _run(config, delhi_profile, loan_fraction=1.5)
+        with pytest.raises(ValueError, match="loan_interest_rate"):
+            _run(config, delhi_profile, loan_interest_rate=0.5)
+        with pytest.raises(ValueError, match="loan_tenure_years must be between"):
+            _run(config, delhi_profile, loan_tenure_years=0)
+        with pytest.raises(ValueError, match="loan_tenure_years must be an integer"):
+            _run(config, delhi_profile, loan_tenure_years=2.5)
+
+    def test_tax_shield_disabled_by_default_and_optional_wdv(self, config, delhi_profile):
+        base = _run(config, delhi_profile)
+        assert base["tax"]["enabled"] is False
+        assert base["tax"]["total_tax_shield_rs"] == 0.0
+        assert base["result"]["tax_shield_total_rs"] == 0.0
+        rows = pd.DataFrame(base["monthly_cashflow"])
+        assert (rows["tax_shield_rs"] == 0).all()
+
+        out = _run(config, delhi_profile, tax_enabled=True, tax_rate=0.30,
+                   depreciation_rate=0.40)
+        tax = out["tax"]
+        net = out["subsidy"]["net_investment_rs"]
+        assert tax["enabled"] is True
+        assert tax["depreciation_basis"] == "net_investment"
+        assert tax["depreciation_basis_rs"] == pytest.approx(net, abs=0.01)
+        expected_year1 = net * 0.40 * 0.30
+        trows = pd.DataFrame(out["monthly_cashflow"])
+        assert trows["tax_shield_rs"].sum() == pytest.approx(
+            out["result"]["tax_shield_total_rs"], abs=1.0)
+        assert out["result"]["tax_shield_total_rs"] == pytest.approx(
+            tax["total_tax_shield_rs"], abs=0.01)
+        assert trows.loc[trows["month"] == 12, "tax_shield_rs"].iloc[0] == pytest.approx(
+            expected_year1, abs=1.0)
+        assert (trows.loc[trows["month"] != 12, "tax_shield_rs"] == 0).all()
+        # Year-2 WDV is 60% of the opening basis.
+        assert trows.loc[trows["month"] == 12, "tax_shield_rs"].iloc[1] == pytest.approx(
+            net * 0.60 * 0.40 * 0.30, abs=1.0)
+        recomputed = (trows["grid_savings_rs"] + trows["export_credit_rs"]
+                      + trows["tax_shield_rs"] - trows["om_cost_rs"]
+                      - trows["replacement_cost_rs"])
+        assert np.allclose(trows["net_monthly_rs"], recomputed, atol=0.05)
+        assert out["result"]["npv_rs"] > base["result"]["npv_rs"]
+
+        with pytest.raises(ValueError, match="tax_enabled requires"):
+            _run(config, delhi_profile, tax_enabled=True, tax_rate=0.0,
+                 depreciation_rate=0.40)
+        with pytest.raises(ValueError, match="tax_enabled must be true or false"):
+            _run(config, delhi_profile, tax_enabled="yes")
+
+    def test_annual_bank_cap_and_credit_cap_lapse_excess(self, config, delhi_profile):
+        import copy
+        capped = copy.deepcopy(config)
+        capped["sites"]["delhi"]["settlement"].update({
+            "mode": "annual_net_metering", "settlement_month": 9,
+            "surplus_treatment": "carry_forward", "bank_cap_kwh": 50.0,
+        })
+        out = _run(capped, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert (rows["bank_close_kwh"] <= 50.0 + 1e-6).all()
+        assert rows["lapsed_kwh"].sum() > 0
+        assert out["result"]["tariff_basis"]["settlement"]["bank_cap_kwh"] == 50.0
+
+        credit_capped = copy.deepcopy(config)
+        credit_capped["sites"]["delhi"]["settlement"].update({
+            "mode": "annual_net_metering", "settlement_month": 3,
+            "surplus_treatment": "export_rate", "annual_credited_export_cap_kwh": 100.0,
+        })
+        out2 = _run(credit_capped, delhi_profile)
+        rows2 = pd.DataFrame(out2["monthly_cashflow"])
+        per_year = rows2.groupby("year")["credited_export_kwh"].sum()
+        assert (per_year <= 100.0 + 1e-6).all()
+        assert rows2["credited_export_kwh"].sum() > 0
+        assert rows2["lapsed_kwh"].sum() > 0
+        assert out2["result"]["tariff_basis"]["settlement"]["annual_credited_export_cap_kwh"] == 100.0
+
+    def test_carry_forward_expiry_lapses_old_lots(self, config, delhi_profile):
+        import copy
+        cfg = copy.deepcopy(config)
+        cfg["sites"]["delhi"]["settlement"].update({
+            "mode": "annual_net_metering", "settlement_month": 9,
+            "surplus_treatment": "carry_forward", "carry_forward_expiry_months": 12,
+        })
+        out = _run(cfg, delhi_profile)
+        rows = pd.DataFrame(out["monthly_cashflow"])
+        assert (rows["export_credit_rs"] == 0).all()
+        assert rows["lapsed_kwh"].sum() > 0
+        # No lot can expire before 12 months have elapsed.
+        assert (rows.loc[rows["month_idx"] <= 12, "lapsed_kwh"] == 0).all()
+        assert out["result"]["tariff_basis"]["settlement"]["carry_forward_expiry_months"] == 12
+
+    def test_settlement_caps_rejected_for_non_annual_modes(self, config, delhi_profile):
+        import copy
+        for key, value in (("bank_cap_kwh", 100.0),
+                           ("carry_forward_expiry_months", 12),
+                           ("annual_credited_export_cap_kwh", 100.0)):
+            cfg = copy.deepcopy(config)
+            cfg["sites"]["delhi"]["settlement"].update({
+                "mode": "monthly_net_metering", "settlement_month": None,
+                "surplus_treatment": "export_rate", key: value,
+            })
+            with pytest.raises(ValueError, match=f"{key} is only supported for annual_net_metering"):
+                _run(cfg, delhi_profile)
+
+    def test_tou_validation_and_seasonal_months(self, config):
+        delhi_tariff = config["sites"]["delhi"]["tariff"]
+        assert _resolve_tou(delhi_tariff) is None
+        enabled = {
+            "enabled": True,
+            "source": "test",
+            "source_url": "https://example.test/tou",
+            "verified_on": "2027-01-01",
+            "confidence": "low",
+            "slots": [
+                {"start_hour": 9, "end_hour": 17, "delta_rs_per_kwh": -1.0, "months": [1, 2]},
+                {"start_hour": 18, "end_hour": 22, "delta_rs_per_kwh": 0.5, "months": [6, 7]},
+            ],
+        }
+        tariff = {**delhi_tariff, "tou": enabled}
+        resolved = _resolve_tou(tariff)
+        assert len(resolved["slots"]) == 2
+        flat = [1.0 / 24.0] * 24
+        assert _tou_weighted_delta(tariff, flat, month=1) == pytest.approx(
+            -8.0 / 24.0, abs=1e-9)
+        assert _tou_weighted_delta(tariff, flat, month=6) == pytest.approx(
+            4.0 * 0.5 / 24.0, abs=1e-9)
+        assert _tou_weighted_delta(tariff, flat, month=10) == pytest.approx(0.0, abs=1e-9)
+        # Month filtering changes the energy charge only in matching months.
+        t = {**tariff, "surcharge_pct": 0.0, "duty_pct": 0.0, "per_unit_addon": 0.0,
+             "fac_rs_per_kwh": 0.0}
+        plain = {**delhi_tariff, "surcharge_pct": 0.0, "duty_pct": 0.0,
+                 "per_unit_addon": 0.0, "fac_rs_per_kwh": 0.0}
+        assert energy_charge(300, t, load_shape=flat, month=6) != pytest.approx(
+            energy_charge(300, plain, load_shape=flat, month=6))
+        assert energy_charge(300, t, load_shape=flat, month=10) == pytest.approx(
+            energy_charge(300, plain, load_shape=flat, month=10))
+
+        bad_missing = {**tariff, "tou": {**enabled, "source_url": ""}}
+        with pytest.raises(ValueError, match="source_url"):
+            _resolve_tou(bad_missing)
+        bad_overlap = {**tariff, "tou": {**enabled, "slots": [
+            {"start_hour": 9, "end_hour": 17, "delta_rs_per_kwh": -1.0},
+            {"start_hour": 16, "end_hour": 20, "delta_rs_per_kwh": 0.2},
+        ]}}
+        with pytest.raises(ValueError, match="overlap"):
+            _resolve_tou(bad_overlap)
+        bad_hours = {**tariff, "tou": {**enabled, "slots": [
+            {"start_hour": 9, "end_hour": 9, "delta_rs_per_kwh": -1.0},
+        ]}}
+        with pytest.raises(ValueError, match="must differ"):
+            _resolve_tou(bad_hours)
+        bad_month = {**tariff, "tou": {**enabled, "slots": [
+            {"start_hour": 9, "end_hour": 17, "delta_rs_per_kwh": -1.0, "months": [0, 13]},
+        ]}}
+        with pytest.raises(ValueError, match="months"):
+            _resolve_tou(bad_month)
+        # Mid-wrapping slot is supported and overlaps are detected across midnight.
+        wrap = {**tariff, "tou": {**enabled, "slots": [
+            {"start_hour": 22, "end_hour": 3, "delta_rs_per_kwh": -1.0},
+        ]}}
+        assert sorted(_resolve_tou(wrap)["slots"][0].keys()) >= [
+            "delta_rs_per_kwh", "end_hour", "start_hour"]
+        wrap_overlap = {**tariff, "tou": {**enabled, "slots": [
+            {"start_hour": 22, "end_hour": 3, "delta_rs_per_kwh": -1.0},
+            {"start_hour": 2, "end_hour": 5, "delta_rs_per_kwh": 0.1},
+        ]}}
+        with pytest.raises(ValueError, match="overlap"):
+            _resolve_tou(wrap_overlap)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Stage 2 helpers (inverter sizing, horizon profile)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1224,6 +1472,59 @@ class TestAPI:
         assert d2["input"]["load_profile"] == "custom"
         assert d2["input"]["load_shape_hourly"][10] == pytest.approx(1.0)
         assert sum(d2["input"]["load_shape_hourly"]) == pytest.approx(1.0)
+
+    def test_financing_and_tax_fields_accepted_and_reported(self, client, valid_payload):
+        payload = {**valid_payload, "loan_fraction": 0.8, "loan_interest_rate": 0.09,
+                   "loan_tenure_years": 5, "tax_enabled": True, "tax_rate": 0.30,
+                   "depreciation_rate": 0.40}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        data = r.get_json()
+        fin = data["financing"]
+        assert fin["enabled"] is True
+        assert fin["monthly_emi_rs"] > 0
+        assert fin["equity_result"]["npv_rs"] is not None
+        assert data["input"]["loan_fraction"] == 0.8
+        assert data["input"]["loan_tenure_years"] == 5
+        assert data["tax"]["enabled"] is True
+        assert data["tax"]["total_tax_shield_rs"] > 0
+        assert data["input"]["tax_enabled"] is True
+        tax_rows = [row for row in data["monthly_cashflow"] if row["tax_shield_rs"] > 0]
+        assert len(tax_rows) == 25
+        assert all(row["month"] == 12 for row in tax_rows)
+        assert any(row["emi_rs"] > 0 for row in data["monthly_cashflow"])
+        assert all(row["net_monthly_after_financing_rs"] <= row["net_monthly_rs"] + 0.01
+                   for row in data["monthly_cashflow"])
+
+    def test_financing_and_tax_validation_errors(self, client, valid_payload):
+        payload = {**valid_payload, "loan_fraction": 1.5, "loan_interest_rate": 0.5,
+                   "loan_tenure_years": 3.5, "tax_enabled": "yes"}
+        r = client.post("/api/v1/roi-report", json=payload)
+        assert r.status_code == 422
+        fields = {f["field"] for f in r.get_json()["fields"]}
+        assert {"loan_fraction", "loan_interest_rate", "loan_tenure_years",
+                "tax_enabled"} <= fields
+        r2 = client.post("/api/v1/roi-report",
+                         json={**valid_payload, "tax_enabled": True, "tax_rate": 0.0})
+        assert r2.status_code == 422
+        assert any(f["field"] == "tax_rate" for f in r2.get_json()["fields"])
+        r3 = client.post("/api/v1/roi-report",
+                         json={**valid_payload, "tax_enabled": True,
+                               "depreciation_rate": 0.0})
+        assert r3.status_code == 422
+        assert any(f["field"] == "depreciation_rate" for f in r3.get_json()["fields"])
+
+    def test_sites_expose_financing_tax_defaults_and_validated_tou(self, client):
+        data = client.get("/api/v1/sites").get_json()
+        defaults = data["defaults"]
+        assert defaults["loan_fraction"] == 0.0
+        assert defaults["loan_tenure_years"] == 5
+        assert defaults["tax_enabled"] is False
+        assert data["financing"]["loan_fraction"] == 0.0
+        assert data["tax"]["enabled"] is False
+        pune = next(s for s in data["sites"] if s["city"] == "pune")
+        assert pune["tariff"]["tou"]["enabled"] is True
+        assert pune["tariff"]["tou"]["source_url"]
 
     def test_compare_endpoint_ranks_two_to_six_systems(self, client, valid_payload):
         systems = [

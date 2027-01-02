@@ -194,7 +194,24 @@
         0.041667
       ]
     },
-    "default_load_profile": "residential"
+    "default_load_profile": "residential",
+    "financing": {
+      "loan_fraction": 0.0,
+      "loan_interest_rate": 0.0,
+      "loan_tenure_years": 5,
+      "note": "Optional loan/EMI model on the post-subsidy net investment using a reducing-balance monthly EMI. Disabled by default (loan_fraction 0). Interest rate and tenure are user assumptions, not sourced market quotes; project-level payback/NPV/IRR remain unlevered and the equity result is reported separately."
+    },
+    "tax": {
+      "enabled": false,
+      "tax_rate": 0.30,
+      "depreciation_rate": 0.40,
+      "depreciation_basis": "net_investment",
+      "source": "Income-tax Rules, 2026 (notified 20 Mar 2026, effective 1 Apr 2026), Rule 25(1) allows depreciation on block of assets used for the purposes of business or profession, and Appendix I Part A lists 'Solar power generating systems' at 40% written-down value. Primary source checked on incometaxindia.gov.in (Rule 25: https://incometaxindia.gov.in/w/rule-25-9).",
+      "source_url": "https://incometaxindia.gov.in/w/appendix-i-1",
+      "verified_on": "2027-01-02",
+      "confidence": "high",
+      "note": "Optional business-owner accelerated-depreciation tax shield; disabled by default. Rule 25(1) ties depreciation to assets used for the purposes of business or profession, so residential self-use systems generally cannot claim it. Tax rate, cost basis, eligibility and business-use conditions are user assumptions; consult a tax adviser."
+    }
   },
   "sites": {
     "delhi": {
@@ -740,8 +757,8 @@
         "surcharge_pct": 0.0,
         "fixed_charge_rs_per_kw_month": 130.0,
         "note": "per_unit_addon = wheeling charge Rs 1.60/unit. Fixed charge Rs 130/month single phase. FAC and duty excluded. 16% Maharashtra electricity duty now modelled; FAC excluded.",
-        "source_url": "https://mercindia.org.in/",
-        "verified_on": "2027-01-01",
+        "source_url": "https://merc.gov.in/wp-content/uploads/2026/03/MSEDCL-Order_75-of-2025_25032026.pdf",
+        "verified_on": "2027-01-02",
         "confidence": "medium",
         "fac_rs_per_kwh": 0.0,
         "duty_pct": 0.16,
@@ -755,11 +772,11 @@
               "delta_rs_per_kwh": -0.85
             }
           ],
-          "source": "MERC MSEDCL review order Case No. 75 of 2025 (25 Mar 2026): 85 paise/unit daytime rebate for residential ToD/smart-meter consumers; ToD summary checked 16 Dec 2026.",
-          "source_url": "https://bijli.shivrajsinh.in/blog/time-of-day-electricity-tariff-india",
-          "verified_on": "2027-01-01",
-          "confidence": "medium",
-          "note": "Applied to energy charge as a 9am-5pm rebate weighted by the load shape; duty/surcharge applied on the reduced charge. Requires a ToD/smart meter. MERC refused to exclude rooftop-solar homes from the rebate."
+          "source": "MERC MSEDCL review order Case No. 75 of 2025 dated 25 Mar 2026, Table 8 (revised ToD rebate): LT-Residential & HT-Group Housing Societies solar hours 09:00-17:00 rebate Rs -0.85/unit in FY 2026-27 (Rs -0.80 FY26, -0.90 FY28/FY29, -1.00 FY30); para 18.22 exempts residential rooftop net-metering from slot-wise ToD banking.",
+          "source_url": "https://merc.gov.in/wp-content/uploads/2026/03/MSEDCL-Order_75-of-2025_25032026.pdf",
+          "verified_on": "2027-01-02",
+          "confidence": "high",
+          "note": "Applied to energy charge as a 09:00-17:00 rebate weighted by the load shape; duty/surcharge applied on the reduced charge. Requires a ToD/smart meter; residential rooftop net-metering is exempt from slot-wise ToD banking."
         }
       },
       "export_credit": {

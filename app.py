@@ -36,6 +36,7 @@ from solar_common import (
     BASE_DIR,
     _UNSET,
     _resolve_settlement,
+    _resolve_tou,
     city_key,
     comparison_row,
     load_config,
@@ -78,12 +79,18 @@ OPTIONAL_FIELDS = (
     "load_profile",
     "monthly_usage_profile_kwh",
     "load_shape_hourly",
+    "loan_fraction",
+    "loan_interest_rate",
+    "loan_tenure_years",
+    "tax_enabled",
+    "tax_rate",
+    "depreciation_rate",
     "exact_sizing",
     "auto_exact_sizing",
 )
 _ALLOWED_FIELDS = set(REQUIRED_FIELDS) | set(OPTIONAL_FIELDS)
 _NON_NUMERIC_FIELDS = {"city", "load_profile", "monthly_usage_profile_kwh", "load_shape_hourly",
-                       "exact_sizing", "auto_exact_sizing"}
+                       "exact_sizing", "auto_exact_sizing", "tax_enabled"}
 
 # (min, max, integer, allow_null)
 _LIMITS = {
@@ -101,6 +108,11 @@ _LIMITS = {
     "inverter_replacement_cost_rs": (0.0, 1e8, False, False),
     "export_rate_rs_per_kwh": (0.0, 20.0, False, False),
     "state_subsidy_rs": (0.0, 1e6, False, False),
+    "loan_fraction": (0.0, 1.0, False, False),
+    "loan_interest_rate": (0.0, 0.40, False, False),
+    "loan_tenure_years": (1.0, 30.0, True, False),
+    "tax_rate": (0.0, 0.60, False, False),
+    "depreciation_rate": (0.0, 1.0, False, False),
 }
 
 
@@ -249,6 +261,23 @@ def validate_payload(body) -> tuple[dict | None, list[dict]]:
         else:
             clean["auto_exact_sizing"] = val
 
+    if "tax_enabled" in body and body["tax_enabled"] is not None:
+        val = body["tax_enabled"]
+        if not isinstance(val, bool):
+            errors.append({"field": "tax_enabled", "message": "Must be true or false"})
+        else:
+            clean["tax_enabled"] = val
+
+    if clean.get("tax_enabled") is True:
+        fin_tax = CONFIG.get("finance", {}).get("tax", {})
+        eff_tax_rate = clean.get("tax_rate", fin_tax.get("tax_rate", 0.0))
+        eff_dep_rate = clean.get("depreciation_rate", fin_tax.get("depreciation_rate", 0.0))
+        if eff_tax_rate <= 0:
+            errors.append({"field": "tax_rate", "message": "tax_enabled requires tax_rate > 0"})
+        if eff_dep_rate <= 0:
+            errors.append({"field": "depreciation_rate",
+                           "message": "tax_enabled requires depreciation_rate > 0"})
+
     if clean.get("exact_sizing") and clean.get("auto_exact_sizing"):
         errors.append({
             "field": "exact_sizing",
@@ -308,7 +337,7 @@ def _site_payload(key: str, site: dict, ready: list[str]) -> dict:
             "fixed_charge_rs_per_kw_month": tariff.get("fixed_charge_rs_per_kw_month", 0.0),
             "slabs": tariff.get("usage_tiers") or tariff.get("slabs", []),
             "usage_tiers": tariff.get("usage_tiers"),
-            "tou": tou if isinstance(tou, dict) and tou.get("enabled") else None,
+            "tou": _resolve_tou(tariff),
         },
         "settlement": _resolve_settlement(site),
         "export_credit": site.get("export_credit", {}),
@@ -344,12 +373,22 @@ def _sites_payload() -> dict:
             "default_load_profile": fin.get("default_load_profile", "residential"),
             "load_profiles": fin.get("load_profiles", {}),
             "state_subsidy_rs": 0.0,
+            "loan_fraction": fin.get("financing", {}).get("loan_fraction", 0.0),
+            "loan_interest_rate": fin.get("financing", {}).get("loan_interest_rate", 0.0),
+            "loan_tenure_years": fin.get("financing", {}).get("loan_tenure_years", 5),
+            "tax_enabled": fin.get("tax", {}).get("enabled", False),
+            "tax_rate": fin.get("tax", {}).get("tax_rate", 0.0),
+            "depreciation_rate": fin.get("tax", {}).get("depreciation_rate", 0.0),
         },
+        "financing": fin.get("financing", {}),
+        "tax": fin.get("tax", {}),
         "disclaimer": (
             "Indicative estimates. Settlement mode, export rates, tariff components and any ToU schedule come "
             "from the dated/flagged config blocks with source URLs and confidence levels; check those caveats. "
             "Low-confidence or secondary-source values may change; some conditional state top-ups, free-unit "
             "schemes, FAC/FPPAS and meter rent remain excluded unless noted in the site's tariff block. "
+            "Optional loan/EMI and accelerated-depreciation tax-shield inputs are user assumptions, disabled by "
+            "default; residential self-use systems generally cannot claim business tax depreciation. "
             "Historical-year distributions describe weather-year variability, not a forecast."
         ),
     }
