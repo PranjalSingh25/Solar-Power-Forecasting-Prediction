@@ -336,12 +336,12 @@
         "rate_rs_per_kwh": 2.82,
         "low_rs_per_kwh": 2.5,
         "high_rs_per_kwh": 3.5,
-        "basis": "MERC generic rooftop solar tariff (indicative)",
-        "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
-        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less.",
-        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
-        "verified_on": "2027-01-01",
-        "confidence": "low"
+        "basis": "MERC rooftop solar surplus tariff (FY 2026-27 generic rate Rs 2.82/kWh; 2026 regulations vary by size)",
+        "source": "MERC Order in Case No. 1/SM/2026 dated 30 Mar 2026 notifies Rs 2.82/kWh as the FY 2026-27 generic tariff for procurement of surplus rooftop PV under net-metering and net-billing arrangements. MERC Grid Interactive Rooftop Renewable Energy Generating Systems Regulations 2026 (Dec 2026) provide annual banking up to 3 kW contracted RE capacity with end-of-banking surplus at APPC-RE, and monthly banking for above 3 kW to below 10 kW with end-of-banking surplus at 12% of APPC-RE.",
+        "note": "Base uses the notified FY 2026-27 generic rate and keeps the low/high figures as an indicative sensitivity band, not a notified tariff. MERC's 2026 regulations make settlement size-dependent (monthly banking and 12% of APPC-RE above 3 kW), which this site-level annual baseline does not yet model.",
+        "source_url": "https://merc.gov.in/wp-content/uploads/2026/03/Order-in-Case-No.1-SM-2026.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
@@ -357,11 +357,11 @@
         "mode": "annual_net_metering",
         "settlement_month": 3,
         "surplus_treatment": "export_rate",
-        "source": "MERC net-metering guidance: monthly carryover with annual APPC settlement (ProSevak Maharashtra guide, checked 2027-01-01).",
-        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
-        "verified_on": "2027-01-01",
-        "confidence": "low",
-        "note": "MERC's Dec 2026 rooftop draft proposes daily banking/time-slot treatment and different treatment for larger systems; base assumes annual banking at APPC export rate."
+        "source": "MERC Grid Interactive Rooftop Renewable Energy Generating Systems Regulations 2026 (notified Dec 2026): banking settlement period is annual for contracted RE capacity up to 3 kW and monthly for above 3 kW; end-of-banking-period surplus is purchased at APPC-RE up to 3 kW and at 12% of APPC-RE above 3 kW (Regs 11.4.2 and 12.3).",
+        "source_url": "https://merc.gov.in/wp-content/uploads/2026/12/English-Rooftop-Regulations-2026-Sent-to-Gazette.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "medium",
+        "note": "This site-level config keeps the annual_net_metering baseline for backward compatibility. MERC's 2026 rules make settlement size-dependent (monthly for >3 kW, with end-of-banking surplus at 12% of APPC-RE), which the single site-level settlement mode does not yet represent; the configured export rate is the separate FY 2026-27 generic tariff."
       }
     },
     "bangalore": {
@@ -611,14 +611,14 @@
         "free_units_kwh": 0.0
       },
       "export_credit": {
-        "rate_rs_per_kwh": 2.25,
-        "low_rs_per_kwh": 0.0,
-        "high_rs_per_kwh": 2.5,
-        "basis": "TNERC net-metering / net-billing export value (indicative, uncertain)",
-        "source": "TNERC net-metering and net-billing summaries: feed-in Rs 2.25-2.50/kWh; Eltron Energy (Dec 2026) reports zero cash payout for unadjusted year-end surplus in Tamil Nadu.",
-        "note": "Credits may only offset consumption within the billing period and lapse at year end. The low case (Rs 0) reflects that outcome; the base is deliberately conservative versus 1:1 retail netting.",
-        "source_url": "https://solarsavingshub.org/india/state-solar/tamil-nadu/net-metering",
-        "verified_on": "2027-01-01",
+        "rate_rs_per_kwh": 3.61,
+        "low_rs_per_kwh": 3.1,
+        "high_rs_per_kwh": 3.61,
+        "basis": "TNERC net feed-in tariff for 1-10 kW systems (optional alternative to domestic net metering; 2021 order control period ended 31.03.2023)",
+        "source": "TNERC Generic Tariff Order No. 8 of 2021 dated 22.10.2021 sets Rs 3.61/kWh (25 years fixed) for 1-10 kW GISS, Rs 3.37/kWh for 11-150 kW and Rs 3.10/kWh for 151-999 kW; the order's control period was up to 31.03.2023. TANGEDCO's official 'Policies adopted' page (checked 2027-01-02) states it is at present adopting Order No. 8 of 2021, with net metering for domestic consumers and net feed-in for other LT consumers. Domestic consumers may opt for net feed-in under the order.",
+        "note": "Default residential net metering does not pay for year-end surplus (it lapses), so this export credit is the optional net feed-in alternative for <=10 kW, not cash paid under base net metering. Low band uses the 151-999 kW tariff for reference. Confidence is kept low because the order's control period ended 31.03.2023 and no fresh tariff order for new installations was located.",
+        "source_url": "https://tnseda.com/upload/guidelines/Order%20No%208%20Grid%20Interactive%20PV%20Solar%20Energy%20Generating%20System%20(GISS)%20dated%2022.10.2021_1693400096.pdf",
+        "verified_on": "2027-01-02",
         "confidence": "low"
       },
       "state_subsidy": {
@@ -634,12 +634,12 @@
       "settlement": {
         "mode": "annual_net_metering",
         "settlement_month": 3,
-        "surplus_treatment": "export_rate",
-        "source": "TNERC net-metering/net-billing summaries: credits carried and settled at year-end with possible lapse of unadjusted surplus (SolarSavingsHub Tamil Nadu guide, checked 2027-01-01).",
-        "source_url": "https://solarsavingshub.org/india/state-solar/tamil-nadu/net-metering",
-        "verified_on": "2027-01-01",
-        "confidence": "low",
-        "note": "Tamil Nadu bills every two months; sources disagree on year-end payout, so the low export band is Rs 0 to reflect lapse risk."
+        "surplus_treatment": "lapse",
+        "source": "TNERC Generic Tariff Order No. 8 of 2021 dated 22.10.2021 and TANGEDCO working instruction dated 30.12.2021: domestic net metering carries surplus within the settlement year ending 31 March and unused net surplus lapses; under the order, net feed-in is an optional alternative for domestic consumers where the end-of-settlement net credit may be paid or carried over.",
+        "source_url": "https://tnseda.com/upload/guidelines/Working%20instruction%20of%20TANGEDCO%20for%20GISS%20dated%2030.12.2021_1693399847.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "high",
+        "note": "Tamil Nadu bills every two months; net-metering surplus is carried within the year and unused units lapse at 31 March. Domestic consumers may instead opt for net feed-in. The 2021 order's control period ended 31.03.2023; TANGEDCO's 'Policies adopted' page still lists Order No. 8 of 2021."
       }
     },
     "kolkata": {
@@ -783,12 +783,12 @@
         "rate_rs_per_kwh": 2.82,
         "low_rs_per_kwh": 2.5,
         "high_rs_per_kwh": 3.5,
-        "basis": "MERC generic rooftop solar tariff (indicative)",
-        "source": "MERC generic rooftop solar tariff for FY 2025-26: Rs 2.82/kWh; MERC Case 75 of 2025 buy-back tracker reports Rs 3.50/kWh for FY 2025-26.",
-        "note": "Applies to surplus export after same-month netting. MERC's Dec 2026 rooftop regulations treat >3 kW systems month by month; unadjusted credits may fetch less.",
-        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
-        "verified_on": "2027-01-01",
-        "confidence": "low"
+        "basis": "MERC rooftop solar surplus tariff (FY 2026-27 generic rate Rs 2.82/kWh; 2026 regulations vary by size)",
+        "source": "MERC Order in Case No. 1/SM/2026 dated 30 Mar 2026 notifies Rs 2.82/kWh as the FY 2026-27 generic tariff for procurement of surplus rooftop PV under net-metering and net-billing arrangements. MERC Grid Interactive Rooftop Renewable Energy Generating Systems Regulations 2026 (Dec 2026) provide annual banking up to 3 kW contracted RE capacity with end-of-banking surplus at APPC-RE, and monthly banking for above 3 kW to below 10 kW with end-of-banking surplus at 12% of APPC-RE.",
+        "note": "Base uses the notified FY 2026-27 generic rate and keeps the low/high figures as an indicative sensitivity band, not a notified tariff. MERC's 2026 regulations make settlement size-dependent (monthly banking and 12% of APPC-RE above 3 kW), which this site-level annual baseline does not yet model.",
+        "source_url": "https://merc.gov.in/wp-content/uploads/2026/03/Order-in-Case-No.1-SM-2026.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "medium"
       },
       "state_subsidy": {
         "fixed_rs": 0.0,
@@ -804,11 +804,11 @@
         "mode": "annual_net_metering",
         "settlement_month": 3,
         "surplus_treatment": "export_rate",
-        "source": "MERC net-metering guidance: monthly carryover with annual APPC settlement (ProSevak Maharashtra guide, checked 2027-01-01).",
-        "source_url": "https://prosevaksolarsolutions.com/net-metering-in-maharashtra-msedcl-adani-tata-power-guide",
-        "verified_on": "2027-01-01",
-        "confidence": "low",
-        "note": "MERC's Dec 2026 rooftop draft proposes daily banking/time-slot treatment; base assumes annual banking at APPC export rate. MSEDCL ToD rebate applied separately where sourced."
+        "source": "MERC Grid Interactive Rooftop Renewable Energy Generating Systems Regulations 2026 (notified Dec 2026): banking settlement period is annual for contracted RE capacity up to 3 kW and monthly for above 3 kW; end-of-banking-period surplus is purchased at APPC-RE up to 3 kW and at 12% of APPC-RE above 3 kW (Regs 11.4.2 and 12.3).",
+        "source_url": "https://merc.gov.in/wp-content/uploads/2026/12/English-Rooftop-Regulations-2026-Sent-to-Gazette.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "medium",
+        "note": "This site-level config keeps the annual_net_metering baseline for backward compatibility. MERC's 2026 rules make settlement size-dependent (monthly for >3 kW, with end-of-banking surplus at 12% of APPC-RE), which the single site-level settlement mode does not yet represent; the configured export rate is the separate FY 2026-27 generic tariff. MSEDCL ToD rebate applied separately where sourced."
       }
     },
     "ahmedabad": {
@@ -925,11 +925,11 @@
         "rate_rs_per_kwh": 3.26,
         "low_rs_per_kwh": 2.85,
         "high_rs_per_kwh": 3.65,
-        "basis": "JVVNL rooftop export tariff (indicative)",
-        "source": "JVVNL order dated 27 Oct 2025: Rs 3.26/kWh for net metering and Rs 3.65/kWh for net billing.",
-        "note": "Rajasthan buys domestic surplus at the previous year's competitive-bid benchmark; the net-billing rate is the high case.",
-        "source_url": "https://solarsathi.com/blog/rajasthan-net-metering-rules-2026",
-        "verified_on": "2027-01-01",
+        "basis": "JVVNL net-metering/net-billing surplus formula (numeric rates secondary/indicative)",
+        "source": "JVVNL detailed guidelines order dated 30/12/2025 (JPR-5-1219) under RERC GIDREGS set the formulas: domestic net-metering surplus = previous-FY weighted average large-scale solar (>5 MW) competitive-bid tariff +25% (Reg 12.6.1); net billing = respective-technology weighted-average competitive-bid tariff +40% (Reg 12.5.2). Secondary reports of a JVVNL order dated 27 Oct 2025 state Rs 3.26/kWh (net metering) and Rs 3.65/kWh (net billing); that order was not located.",
+        "note": "The official JVVNL guidelines confirm the April-March settlement period and formulas, but not the numeric Rs 3.26/Rs 3.65 values or the Rs 2.85 low bound, which remain secondary/indicative. Net-billing rate is the high case.",
+        "source_url": "https://jankalyanfile.rajasthan.gov.in/Files/Content/UploadFolder/OrderEntry/J_V_V_N_L_/2026/Guidelines/O_020726_c5315800-f245-4678-9bf6-6b6f22233e30.pdf",
+        "verified_on": "2027-01-02",
         "confidence": "low"
       },
       "state_subsidy": {
@@ -946,11 +946,11 @@
         "mode": "annual_net_metering",
         "settlement_month": 3,
         "surplus_treatment": "export_rate",
-        "source": "JVVNL order 27 Oct 2025: net-metering surplus Rs 3.26/kWh, net-billing Rs 3.65/kWh (SolarSathi Rajasthan guide, checked 2027-01-01).",
-        "source_url": "https://solarsathi.com/blog/rajasthan-net-metering-rules-2026",
-        "verified_on": "2027-01-01",
-        "confidence": "low",
-        "note": "Annual banking/settlement period needs confirmation against the RERC/JVVNL order; net-billing rate is the high export band."
+        "source": "JVVNL detailed guidelines order dated 30/12/2025 (JPR-5-1219) under RERC GIDREGS: settlement period is 1 April-31 March; domestic net-metering monthly excess is purchased at the Reg 12.6.1 rate and adjusted as billing credit in the immediately succeeding billing cycle, while unadjusted net credited units at financial year-end are purchased at the same rate and credited within the first month of the next year; net-billing end-of-settlement billing credit is paid by 15 May (Reg 12.5.4).",
+        "source_url": "https://jankalyanfile.rajasthan.gov.in/Files/Content/UploadFolder/OrderEntry/J_V_V_N_L_/2026/Guidelines/O_020726_c5315800-f245-4678-9bf6-6b6f22233e30.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "high",
+        "note": "Annual April-March settlement framework; year-end net-metering unadjusted units are bought at the competitive-bid-linked rate. The model uses the annual_net_metering baseline, which nets exports against later imports in the year and settles remaining surplus at March, whereas JVVNL's net-metering rules value monthly excess at the export formula rate and carry the resulting credit."
       }
     },
     "lucknow": {
@@ -1144,11 +1144,11 @@
         "rate_rs_per_kwh": 2.14,
         "low_rs_per_kwh": 1.9,
         "high_rs_per_kwh": 2.65,
-        "basis": "MPERC APPC-linked surplus credit (indicative)",
-        "source": "MPERC RG-39(II) of 2024 (amended 2026); secondary sources quote APPC about Rs 2.14/kWh for 2026, with trackers ranging Rs 2.14-2.65/kWh.",
-        "note": "Surplus is credited against future bills, not paid in cash, with an October-September settlement year.",
-        "source_url": "https://sunlectric.in/learn/madhya-pradesh-rooftop-solar-2026",
-        "verified_on": "2027-01-01",
+        "basis": "MPERC end-of-settlement buyout at lowest solar/wind bid tariff from preceding FY (secondary estimate Rs 2.14/kWh)",
+        "source": "MPERC RG-39(II) of 2024: unadjusted net credited units at the end of the October-September settlement year are payable by 15 November at the lowest solar/wind tariff discovered in the preceding financial year. Secondary trackers quote about Rs 2.14/kWh for 2026; the numeric value and low/high band are not confirmed by an official rate order.",
+        "note": "Rate value is a secondary estimate; low/high bounds remain indicative. The official regulation sets the formula and an October-September settlement year. Credits carry monthly and settle at September year-end, payable by 15 November.",
+        "source_url": "https://mperc.in/uploads/regulation_document/MPERC-RG-39-2024-English.pdf",
+        "verified_on": "2027-01-02",
         "confidence": "low"
       },
       "state_subsidy": {
@@ -1164,12 +1164,12 @@
       "settlement": {
         "mode": "annual_net_metering",
         "settlement_month": 9,
-        "surplus_treatment": "carry_forward",
-        "source": "MPERC RG-39(II) of 2024 (amended 2026): monthly netting with an October-September settlement year; unused credit carried against future bills and not paid in cash (Sunlectric Madhya Pradesh guide, checked 2027-01-01).",
-        "source_url": "https://sunlectric.in/learn/madhya-pradesh-rooftop-solar-2026",
-        "verified_on": "2027-01-01",
-        "confidence": "low",
-        "note": "Carried-forward credit has no cash value in the model. APPC about Rs 2.14/kWh is recorded in the export band for reference only."
+        "surplus_treatment": "export_rate",
+        "source": "MPERC RG-39(II) of 2024: settlement period is October-September; unadjusted net credited units at the end of the settlement year are payable by 15 November at the lowest solar/wind tariff discovered in the preceding financial year.",
+        "source_url": "https://mperc.in/uploads/regulation_document/MPERC-RG-39-2024-English.pdf",
+        "verified_on": "2027-01-02",
+        "confidence": "high",
+        "note": "Monthly netting and carry-forward within the October-September settlement year; unused credit is bought out at the regulated bid-linked rate instead of retail tariff. The numeric Rs 2.14 rate is a secondary estimate."
       }
     }
   }
