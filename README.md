@@ -189,26 +189,29 @@ All figures below come from the regenerated pipeline (NASA POWER 2016–2025, pv
 | Mumbai | 1,380 | 1,383 | 2.82 | 3 years 1 month | 41.77% | Rs 8,09,672 |
 | Bengaluru | 1,387 | 1,400 | 2.58 | 4 years 5 months | 27.51% | Rs 4,57,631 |
 | Hyderabad | 1,347 | 1,341 | 2.57 | 3 years 10 months | 32.54% | Rs 5,80,872 |
-| Chennai | 1,337 | 1,327 | 2.25 | 4 years 3 months | 28.78% | Rs 4,97,800 |
+| Chennai | 1,337 | 1,327 | 3.61* | 4 years 11 months | 24.66% | Rs 4,02,449 |
 | Kolkata | 1,211 | 1,227 | 2.75 | 4 years 1 month | 30.15% | Rs 5,38,317 |
 | Pune | 1,333 | 1,348 | 2.82 | 2 years 2 months | 64.59% | Rs 13,09,200 |
 | Ahmedabad | 1,503 | 1,491 | 2.25 | 2 years 11 months | 43.85% | Rs 8,46,641 |
 | Jaipur | 1,501 | 1,501 | 3.26 | 3 years 3 months | 37.39% | Rs 7,09,132 |
 | Lucknow | 1,292 | 1,290 | 2.00 | 4 years 9 months | 25.88% | Rs 4,28,011 |
 | Chandigarh | 1,554 | 1,565 | 3.61 | 4 years 11 months | 25.11% | Rs 4,08,320 |
-| Bhopal | 1,422 | 1,417 | 2.14 | 4 years 11 months | 25.00% | Rs 4,10,829 |
+| Bhopal | 1,422 | 1,417 | 2.14 | 4 years 2 months | 29.43% | Rs 5,18,989 |
 
 > [!NOTE]
 > Yields differ because weather, latitude and tilt differ. Payback and IRR differences are driven
 > mostly by state tariff schedules, tariff components (duty/FAC/free units), sourced ToU rebates
 > (Pune) and each city's configured settlement mode, surplus treatment and export credit rate:
 > annual net metering lets high-tariff states (e.g. Mumbai, Pune, Ahmedabad) offset more imports
-> at retail rates, while Kolkata's surplus lapses at settlement and is credited Rs 0/kWh.
+> at retail rates, while Kolkata and Chennai net-metering surplus lapses at settlement; Chennai's
+> export credit records the optional net-feed-in tariff, not cash paid under base net metering.
 >
-> Several tariff, export and settlement blocks are explicitly marked `low`/`medium` confidence
-> and/or secondary-source in `config/config.json` — especially Chennai, Kolkata, Hyderabad,
-> Bhopal, Gujarat and Uttar Pradesh. Re-verify the current DISCOM order and settlement rules
-> before relying on these numbers.
+> \* Chennai's Rs 3.61/kWh is the optional TNERC net-feed-in rate from Order No. 8 of 2021
+> (control period ended 31.03.2023), kept low-confidence; base Chennai results assume residential
+> net metering with year-end lapse. Several other export/tariff blocks remain low/medium confidence
+> and/or secondary-source in `config/config.json` — including Rajasthan and Madhya Pradesh
+> buy-out values, Kolkata, Hyderabad, Gujarat and Uttar Pradesh. Re-verify the current DISCOM
+> order and settlement rules before relying on these numbers.
 
 ---
 
@@ -525,16 +528,22 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 
 > [!IMPORTANT]
 > Tariffs, export rates and settlement rules change often and several blocks carry `low`/`medium`
-> confidence with secondary-source URLs; they are not independently official-verified. Verify
+> confidence with secondary-source URLs; they are not all independently official-verified. Verify
 > against the latest DISCOM order before relying on a result. Fixed charges and late-payment
 > surcharges are excluded from savings. Only Pune has a sourced ToU schedule encoded; no ToU rates
-> are fabricated for other cities. Pune's ToU rebate is now checked against the primary MERC
-> Case 75 of 2025 order (Table 8: Rs -0.85/unit solar hours FY 2026-27 for LT-Residential), while
-> most other tariff/export/settlement blocks remain low/medium confidence and need re-verification.
-> Settlement modes have generic cap/expiry support, but per-state caps and time-slot banking are not
-> populated unless sourced. Optional loan/EMI and tax-shield inputs are user assumptions, not
-> financial or tax advice; Income-tax Rules, 2026 tie depreciation to business/profession use, so
-> residential self-use systems generally cannot claim it.
+> are fabricated for other cities. Pune's ToU rebate is checked against the primary MERC Case 75
+> of 2025 order (Table 8: Rs -0.85/unit solar hours FY 2026-27 for LT-Residential), and the
+> FY 2026-27 rooftop surplus tariff (Rs 2.82/kWh) is checked against MERC Order Case No. 1/SM/2026.
+> Settlement rules were also checked against primary/official documents for Maharashtra (MERC 2026
+> rooftop regulations), Tamil Nadu (TNERC Order No. 8 of 2021 and TANGEDCO instructions), Rajasthan
+> (JVVNL order JPR-5-1219 dated 30/12/2025) and Madhya Pradesh (MPERC RG-39(II) of 2024).
+> Remaining caveats: Tamil Nadu's 2021 order control period ended 31.03.2023 and its export rate
+> here is the optional net-feed-in tariff; Rajasthan and Madhya Pradesh numeric buy-out rates are
+> still secondary estimates; MERC's 2026 size-dependent banking/surplus rules are not represented
+> by the single site-level annual baseline. Settlement modes have generic cap/expiry support, but
+> per-state caps and time-slot banking are not populated unless sourced. Optional loan/EMI and
+> tax-shield inputs are user assumptions, not financial or tax advice; Income-tax Rules, 2026 tie
+> depreciation to business/profession use, so residential self-use systems generally cannot claim it.
 
 ---
 
