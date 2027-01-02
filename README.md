@@ -117,13 +117,21 @@ NASA POWER hourly weather (2016-2025, UTC)
    - **Self-consumption & settlement:** hourly generation matched against a named or custom
      24-hour load shape and an optional Jan–Dec monthly usage profile; exports handled by the
      site's settlement mode (hourly/monthly/annual net metering or monthly net billing) and surplus
-     treatment (export rate, lapse, carry-forward). Credited surplus uses
+     treatment (export rate, lapse, carry-forward), plus optional annual-net-metering caps
+     (`bank_cap_kwh`, `carry_forward_expiry_months` FIFO expiry, `annual_credited_export_cap_kwh`).
+     Credited surplus uses
      `credited kWh × effective site Rs/kWh export rate × tariff multiplier × net_metering_pct`.
    - **Costs:** O&M at ₹750/kWp/year escalating 5%/year, and a one-off inverter replacement in
      year 12 at ₹8,000/kWp.
+   - **Optional financing, tax and ToU:** a reducing-balance monthly EMI on `loan_fraction` of the
+     post-subsidy net investment reports `financing` (EMI, total interest, outstanding balance,
+     upfront equity and separate equity payback/NPV/IRR) while `result` stays unlevered; an optional
+     written-down-value depreciation tax shield (`tax_enabled`, disabled by default) adds
+     `tax_shield_rs` in each year's month 12; enabled ToU blocks require full provenance and
+     non-overlapping, optionally month-filtered slots.
    - **Outputs:** payback, discounted payback, NPV, IRR, total generation, CO2 offset, low/base/high
      export-rate scenarios, a ranked one-at-a-time NPV tornado, historical-year P10/P50/P90
-     outcomes and warnings/provenance metadata.
+     outcomes, financing/tax blocks and warnings/provenance metadata.
 
 ---
 
@@ -276,6 +284,7 @@ Stage 1 takes a few minutes for all 12 cities; later runs reuse complete cached 
 | System & usage | `--city`, `--kwp`, `--install-cost`, `--monthly-usage`, `--monthly-profile` (12 Jan–Dec kWh values), `--load-profile` |
 | Export & subsidy | `--export-rate`, `--state-subsidy`, `--net-metering-pct` |
 | Finance assumptions | `--tariff-escalation`, `--discount-rate`, `--horizon-years`, `--degradation-rate`, `--annual-om`, `--om-escalation` |
+| Financing & tax (optional) | `--loan-fraction`, `--loan-interest-rate`, `--loan-tenure-years`, `--tax-enabled`, `--tax-rate`, `--depreciation-rate` |
 | Inverter | `--inverter-replacement-year`, `--inverter-replacement-cost`, `--no-inverter-replacement` |
 | Sizing & output | `--exact-sizing`, `--auto-exact-sizing`, `--export-csv [path]`, `--export-xlsx [path]`, `--no-plot` |
 | Batch | `--all-cities`, `--all-cities-csv [path]`, `--all-cities-xlsx [path]` |
@@ -462,6 +471,12 @@ All financial fractions are **fractions, not percentages** (e.g. `0.05` = 5%). U
 | `om_escalation` | `0–0.25` |
 | `inverter_replacement_year` | Integer `1–30`, or `null` to disable |
 | `inverter_replacement_cost_rs` | `0–1e8` |
+| `loan_fraction` | `0–1` fraction of post-subsidy net investment financed; `0` disables financing |
+| `loan_interest_rate` | `0–0.40` annual interest fraction (user assumption, not a sourced quote) |
+| `loan_tenure_years` | Integer `1–30` |
+| `tax_enabled` | Boolean; optional business-owner depreciation tax shield, disabled by default |
+| `tax_rate` | `0–0.60` tax fraction; must be positive when `tax_enabled` is true |
+| `depreciation_rate` | `0–1` annual WDV depreciation fraction; must be positive when `tax_enabled` is true |
 | `exact_sizing` | Boolean; requires raw weather, else `503` |
 | `auto_exact_sizing` | Boolean; tries exact sizing and falls back with a warning; mutually exclusive with `exact_sizing` |
 
@@ -497,9 +512,11 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 | Discount rate | 7%/year | Assumption for NPV and discounted payback |
 | O&M | ₹750/kWp/year, escalating 5%/year | Conservative estimate |
 | Inverter replacement | Year 12 at ₹8,000/kWp (₹48,000 for 6 kWp) | Assumption (disable with `null` year) |
+| Financing / EMI | Disabled (`loan_fraction = 0`) by default; optional reducing-balance monthly EMI on the post-subsidy net investment | Interest rate and tenure are user assumptions; project `result` remains unlevered and `financing.equity_result` is reported separately |
+| Tax / depreciation | Disabled (`tax_enabled = false`) by default; optional WDV tax shield (`tax_rate × depreciation_rate × opening basis` in month 12) | Primary-source check: Income-tax Rules, 2026 Rule 25(1) allows depreciation only for assets used for business/profession and Appendix I lists solar power generating systems at 40% WDV. Residential self-use systems generally cannot claim it; rates/basis/eligibility are user assumptions — verify with a tax adviser |
 | Export credit | Credited surplus kWh × effective site Rs/kWh rate × tariff multiplier; `net_metering_pct` scales eligibility (default 1.0) | Per-site base/low/high with source, URL, verification date and confidence in `config/config.json` |
-| Settlement | Per-site `settlement` block: hourly/monthly/annual net metering or monthly net billing; surplus treatment `export_rate`, `lapse` or `carry_forward` | Sourced in config with confidence; annual net metering settles leftover surplus in `settlement_month` (default March); `lapse`/`carry_forward` and `settlement_month` are rejected for non-annual modes |
-| Tariff components | Slabs/usage tiers + per-unit add-on + FAC + free units, then surcharge and electricity duty; optional sourced ToU delta weighted by load shape | Per-site config with provenance/confidence; ToU encoded only for Pune (9am–5pm, -Rs 0.85/kWh) |
+| Settlement | Per-site `settlement` block: hourly/monthly/annual net metering or monthly net billing; surplus treatment `export_rate`, `lapse` or `carry_forward`; optional annual bank cap, FIFO carry-forward expiry and annual credited-export cap | Sourced in config with confidence; annual net metering settles leftover surplus in `settlement_month` (default March); `lapse`/`carry_forward`, `settlement_month` and cap/expiry fields are rejected for non-annual modes; caps/expiry are a generic framework with no per-state values unless sourced |
+| Tariff components | Slabs/usage tiers + per-unit add-on + FAC + free units, then surcharge and electricity duty; optional sourced ToU delta weighted by load shape, with optional per-slot calendar-month filters | Per-site config with provenance/confidence; enabled ToU requires source/URL/date/confidence and non-overlapping slots; ToU encoded only for Pune (9am–5pm, -Rs 0.85/kWh) |
 | Self-consumption | Hourly representative-year generation vs 24-hour load profile × monthly usage; optional Jan–Dec usage profile | Named load profiles (`residential` default, `evening_heavy`, `daytime_heavy`, `flat`) or custom 24 weights |
 | Generation basis | Linear scaling from the site's reference kWp profile (default); opt-in `exact_sizing` or `auto_exact_sizing` re-runs pvlib with auto-selected inverter | Tested on 6.0 kWp reference design; exact path cached; auto mode warns on fallback |
 | Historical-year distribution | Replays per-year hourly profiles for 2016–2025; reports per-year outcomes and P10/P50/P90 while multi-year climatology stays the base case | Present when per-year profiles exist; omitted otherwise |
@@ -511,8 +528,13 @@ alias for `xlsx`) and returns an attachment with the filename in `X-Export-Filen
 > confidence with secondary-source URLs; they are not independently official-verified. Verify
 > against the latest DISCOM order before relying on a result. Fixed charges and late-payment
 > surcharges are excluded from savings. Only Pune has a sourced ToU schedule encoded; no ToU rates
-> are fabricated for other cities. Settlement modes are structural models and may not capture
-> every DISCOM cap, banking or time-slot nuance.
+> are fabricated for other cities. Pune's ToU rebate is now checked against the primary MERC
+> Case 75 of 2025 order (Table 8: Rs -0.85/unit solar hours FY 2026-27 for LT-Residential), while
+> most other tariff/export/settlement blocks remain low/medium confidence and need re-verification.
+> Settlement modes have generic cap/expiry support, but per-state caps and time-slot banking are not
+> populated unless sourced. Optional loan/EMI and tax-shield inputs are user assumptions, not
+> financial or tax advice; Income-tax Rules, 2026 tie depreciation to business/profession use, so
+> residential self-use systems generally cannot claim it.
 
 ---
 
@@ -524,7 +546,8 @@ python -m pytest tests -q
 
 - **211 tests** (204 pass + 7 real-artifact skips on a fresh clone) run without network access or
   pre-generated data. They use synthetic per-city profiles and cover the financial engine,
-  tariff components/ToU/subsidy math, settlement modes and surplus treatments, provenance/confidence
+  tariff components/ToU/subsidy math, settlement modes/surplus treatments/caps/expiry, optional
+  financing/EMI and tax-shield math, ToU validation/seasonal slots, provenance/confidence
   config, historical-year P10/P50/P90 distribution, export-rate/load-profile/state-subsidy
   behaviour, sensitivity contracts, exact-sizing failure handling and auto-exact fallback warnings,
   validation, API compare/export and compare-export CSV/XLSX edge cases, all-cities batch CLI,
@@ -592,10 +615,16 @@ Solar-Power-Forecasting-Prediction/
   export settlement rules change often; several blocks are `low`/`medium` confidence and
   secondary-source and must be independently re-verified.
 - **Structural settlement models.** Hourly/monthly/annual net metering and monthly net billing
-  with export-rate/lapse/carry-forward treatments are implemented, but DISCOM-specific caps,
-  time-slot banking and nuanced carry-forward expiry rules may differ.
-- **Limited ToU and no financing.** Only Pune's sourced MSEDCL daytime rebate is encoded; other
-  ToU schedules are not fabricated. Loans/EMI and tax depreciation are not modelled.
+  with export-rate/lapse/carry-forward treatments plus optional bank cap, FIFO carry-forward
+  expiry and annual credited-export cap are implemented, but per-state caps, time-slot banking
+  and nuanced expiry rules are not populated unless sourced and may differ from DISCOM practice.
+- **Optional financing and tax assumptions are not advice.** A reducing-balance EMI model and a
+  WDV tax-shield model are available but disabled by default; interest rates, tenure, tax rates,
+  depreciation rates and eligibility are user assumptions. Income-tax Rules, 2026 Rule 25(1) ties
+  depreciation to assets used for business or profession, so residential self-use systems generally
+  cannot claim it — verify with a tax adviser.
+- **Limited ToU.** Only Pune's sourced MSEDCL daytime rebate is encoded; other ToU schedules are
+  not fabricated. The framework supports seasonal `months` filters and validates provenance/slots.
 - **Load shape is generic.** Self-consumption uses named 24-hour presets or a custom 24-value
   shape, not metered smart-meter data. Monthly usage can be varied with a 12-value profile.
 - **Sizing approximation vs exact path.** By default other kWp sizes scale the 6.0 kWp reference
